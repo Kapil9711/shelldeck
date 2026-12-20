@@ -1,10 +1,24 @@
 #!/usr/bin/env node
 'use strict';
 
+const fs = require('fs');
 const http = require('http');
+const os = require('os');
+const path = require('path');
 const { execFile } = require('child_process');
 const { getConfig } = require('../server/config/env');
 const { startServer } = require('../server');
+
+function getRunningUrl(host, port) {
+  try {
+    const raw = fs.readFileSync(path.join(os.tmpdir(), 'shelldeck-session.json'), 'utf8');
+    const data = JSON.parse(raw);
+    if (data.url) return data.url;
+  } catch {
+    // Fallback
+  }
+  return `http://${host}:${port}/`;
+}
 
 function isAlreadyRunning(host, port) {
   return new Promise((resolve) => {
