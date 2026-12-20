@@ -12,7 +12,18 @@ const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
 const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc } = require('./features/files/fileService');
 const { connectSsh, attachSshShell, listSshDir, readSshPreview } = require('./features/ssh/sshService');
-const { getGitStatus, stageFile, unstageFile, stageAll, commitChanges, getGitFileDiff } = require('./features/git/gitService');
+const {
+  getGitStatus,
+  stageFile,
+  unstageFile,
+  stageAll,
+  commitChanges,
+  getGitFileDiff,
+  getGitDetails,
+  checkoutRef,
+  renameBranch,
+  deleteBranch,
+} = require('./features/git/gitService');
 const { readContext, appendContext, clearContext, appendCompressedLog } = require('./features/context/contextService');
 const { readGlobalRules, writeGlobalRules } = require('./features/context/rulesService');
 
@@ -212,6 +223,42 @@ async function startServer() {
       const filePath = req.query.filePath ? String(req.query.filePath) : '';
       const staged = req.query.staged === 'true';
       res.json(await getGitFileDiff(cwd, filePath, staged));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/git/details', async (req, res) => {
+    try {
+      const cwd = req.query.cwd ? String(req.query.cwd) : undefined;
+      res.json(await getGitDetails(cwd));
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/git/checkout', async (req, res) => {
+    try {
+      await checkoutRef(req.body.cwd, req.body.ref);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/git/branch/rename', async (req, res) => {
+    try {
+      await renameBranch(req.body.cwd, req.body.oldName, req.body.newName);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/git/branch/delete', async (req, res) => {
+    try {
+      await deleteBranch(req.body.cwd, req.body.name);
+      res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

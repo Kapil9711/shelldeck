@@ -81,4 +81,60 @@ async function getGitFileDiff(cwd, filePath, staged = false) {
   return { filePath, staged, diff };
 }
 
-module.exports = { getGitStatus, stageFile, unstageFile, stageAll, commitChanges, getGitFileDiff };
+async function getGitDetails(cwd) {
+  let commits = [];
+  let branches = [];
+  try {
+    const logOut = await runGit(cwd, ['log', '-n', '20', '--pretty=format:%h|%s|%cr']);
+    commits = logOut
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [hash, message, time] = line.split('|');
+        return { hash, message, time };
+      });
+  } catch {
+    commits = [];
+  }
+  try {
+    const brOut = await runGit(cwd, ['branch', '--format=%(refname:short)|%(HEAD)']);
+    branches = brOut
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const [name, head] = line.split('|');
+        return { name, current: head === '*' };
+      });
+  } catch {
+    branches = [];
+  }
+  return { commits, branches };
+}
+
+function checkoutRef(cwd, ref) {
+  if (!ref) throw new Error('Ref is required');
+  return runGit(cwd, ['checkout', ref]);
+}
+
+function renameBranch(cwd, oldName, newName) {
+  if (!oldName || !newName || !newName.trim()) throw new Error('Branch names are required');
+  return runGit(cwd, ['branch', '-m', oldName, newName.trim()]);
+}
+
+function deleteBranch(cwd, name) {
+  if (!name) throw new Error('Branch name is required');
+  return runGit(cwd, ['branch', '-d', name]);
+}
+
+module.exports = {
+  getGitStatus,
+  stageFile,
+  unstageFile,
+  stageAll,
+  commitChanges,
+  getGitFileDiff,
+  getGitDetails,
+  checkoutRef,
+  renameBranch,
+  deleteBranch,
+};

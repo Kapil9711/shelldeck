@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, GitBranch, Minus, Plus, RotateCw, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Edit2, GitBranch, Minus, Plus, RotateCw, Trash2, X } from 'lucide-react';
 
 interface GitFile {
   path: string;
@@ -27,6 +27,16 @@ export function GitPanel({ token, termId }: GitPanelProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [diffModal, setDiffModal] = useState<{ filePath: string; staged: boolean; diff: string } | null>(null);
+  const [commits, setCommits] = useState<Array<{ hash: string; message: string; time: string }>>([]);
+  const [branches, setBranches] = useState<Array<{ name: string; current: boolean }>>([]);
+  const [showCommits, setShowCommits] = useState(false);
+  const [showBranches, setShowBranches] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<
+    | { kind: 'checkout'; ref: string; label: string }
+    | { kind: 'delete-branch'; name: string }
+    | null
+  >(null);
+  const [renameModal, setRenameModal] = useState<{ oldName: string; newName: string } | null>(null);
 
   const openDiff = async (filePath: string, staged: boolean) => {
     if (!token) return;
@@ -55,6 +65,16 @@ export function GitPanel({ token, termId }: GitPanelProps) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to load git status');
       setStatus(data);
+      if (data.isRepo) {
+        const detRes = await fetch(
+          `/api/git/details?token=${encodeURIComponent(token)}&cwd=${encodeURIComponent(targetCwd)}`
+        );
+        if (detRes.ok) {
+          const det = await detRes.json();
+          setCommits(det.commits || []);
+          setBranches(det.branches || []);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Git error');
     }
@@ -202,8 +222,8 @@ export function GitPanel({ token, termId }: GitPanelProps) {
             </div>
           </div>
 
-          <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div>
+          <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ paddingBottom: 6 }}>
               <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginBottom: 4 }}>
                 STAGED ({status.staged.length})
               </div>
@@ -231,7 +251,7 @@ export function GitPanel({ token, termId }: GitPanelProps) {
               ))}
             </div>
 
-            <div>
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
               <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600, marginBottom: 4 }}>
                 WORKING TREE ({status.unstaged.length})
               </div>
@@ -258,8 +278,331 @@ export function GitPanel({ token, termId }: GitPanelProps) {
                 </div>
               ))}
             </div>
+
+            {showCommits && (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                <button
+                  onClick={() => setShowCommits(false)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: 0,
+                    marginBottom: 4,
+                  }}
+                >
+                  <ChevronDown size={12} />
+                  COMMIT HISTORY ({commits.length})
+                </button>
+                {commits.map((c) => (
+                  <div
+                    key={c.hash}
+                    onClick={() => setConfirmAction({ kind: 'checkout', ref: c.hash, label: `${c.hash} (${c.message})` })}
+                    title="Click to checkout this commit"
+                    style={{
+                      padding: '4px 6px',
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                    }}
+                  >
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span style={{ color: 'var(--accent-blue)', fontFamily: 'monospace', marginRight: 6 }}>{c.hash}</span>
+                      {c.message}
+                    </span>
+                    <span style={{ color: 'var(--text-muted)', fontSize: 10.5, flexShrink: 0 }}>{c.time}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {showBranches && (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+                <button
+                  onClick={() => setShowBranches(false)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: 0,
+                    marginBottom: 4,
+                  }}
+                >
+                  <ChevronDown size={12} />
+                  LOCAL BRANCHES ({branches.length})
+                </button>
+                {branches.map((b) => (
+                  <div
+                    key={b.name}
+                    style={{
+                      padding: '4px 6px',
+                      borderRadius: 4,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                    }}
+                  >
+                    <span
+                      onClick={() => !b.current && postGit('/api/git/checkout', { ref: b.name })}
+                      style={{
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        cursor: b.current ? 'default' : 'pointer',
+                        color: b.current ? 'var(--accent)' : 'var(--text-primary)',
+                        fontWeight: b.current ? 600 : 400,
+                        flex: 1,
+                      }}
+                    >
+                      {b.current ? `● ${b.name}` : b.name}
+                    </span>
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      <button
+                        onClick={() => setRenameModal({ oldName: b.name, newName: b.name })}
+                        title="Rename branch"
+                        style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}
+                      >
+                        <Edit2 size={11} />
+                      </button>
+                      {!b.current && (
+                        <button
+                          onClick={() => setConfirmAction({ kind: 'delete-branch', name: b.name })}
+                          title="Delete branch"
+                          style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', display: 'flex' }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
+
+          {(!showCommits || !showBranches) && (
+            <div
+              style={{
+                borderTop: '1px solid var(--border)',
+                background: 'var(--bg-elevated)',
+                padding: '6px 8px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+                flexShrink: 0,
+              }}
+            >
+              {!showCommits && (
+                <button
+                  onClick={() => setShowCommits(true)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '2px 0',
+                  }}
+                >
+                  <ChevronRight size={12} />
+                  COMMIT HISTORY ({commits.length})
+                </button>
+              )}
+              {!showBranches && (
+                <button
+                  onClick={() => setShowBranches(true)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    fontSize: 11,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '2px 0',
+                  }}
+                >
+                  <ChevronRight size={12} />
+                  LOCAL BRANCHES ({branches.length})
+                </button>
+              )}
+            </div>
+          )}
         </>
+      )}
+
+      {confirmAction && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 130,
+          }}
+        >
+          <div
+            style={{
+              width: 340,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600 }}>
+              {confirmAction.kind === 'checkout' ? 'Checkout Commit?' : 'Delete Branch?'}
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              {confirmAction.kind === 'checkout'
+                ? `Checkout ${confirmAction.label}? This will put your repo in detached HEAD state.`
+                : `Are you sure you want to delete branch "${confirmAction.name}"?`}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                onClick={() => setConfirmAction(null)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (confirmAction.kind === 'checkout') {
+                    await postGit('/api/git/checkout', { ref: confirmAction.ref });
+                  } else {
+                    await postGit('/api/git/branch/delete', { name: confirmAction.name });
+                  }
+                  setConfirmAction(null);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: confirmAction.kind === 'delete-branch' ? 'var(--danger)' : 'var(--accent-blue)',
+                  color: confirmAction.kind === 'delete-branch' ? '#ffffff' : '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                {confirmAction.kind === 'checkout' ? 'Checkout' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renameModal && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 130,
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await postGit('/api/git/branch/rename', renameModal);
+              setRenameModal(null);
+            }}
+            style={{
+              width: 340,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600 }}>Rename Branch</div>
+            <input
+              autoFocus
+              value={renameModal.newName}
+              onChange={(e) => setRenameModal({ ...renameModal, newName: e.target.value })}
+              style={{
+                padding: '7px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-root)',
+                color: 'var(--text-primary)',
+                fontSize: 13,
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => setRenameModal(null)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'var(--accent)',
+                  color: '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Rename
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {diffModal && (
