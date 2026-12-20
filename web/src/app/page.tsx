@@ -66,11 +66,17 @@ function firstTermId(node: TermNode): string {
   return node.type === 'leaf' ? node.id : firstTermId(node.children[0]);
 }
 
+interface GitPaneItem {
+  id: string;
+  termId: string;
+  folderName: string;
+}
+
 interface TabState extends WorkspaceTab {
   sshSession: { id: string; label: string } | null;
   termTree: TermNode;
   fileExplorers: FileExplorerPane[];
-  showGit: boolean;
+  gitPanes: GitPaneItem[];
   showContext: boolean;
   showRules: boolean;
   showBrowser: boolean;
@@ -91,7 +97,7 @@ export default function HomePage() {
       sshSession: null,
       termTree: { type: 'leaf', id: 'term-1' },
       fileExplorers: [{ id: 'files-1' }],
-      showGit: false,
+      gitPanes: [],
       showContext: false,
       showRules: false,
       showBrowser: false,
@@ -103,6 +109,7 @@ export default function HomePage() {
   ]);
   const [activeTabId, setActiveTabId] = useState('tab-1');
   const [showSshModal, setShowSshModal] = useState(false);
+  const [confirmDuplicateGit, setConfirmDuplicateGit] = useState<{ termId: string; folderName: string } | null>(null);
   const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'>('terminal');
 
   const [filesWidth, setFilesWidth] = useState(270);
@@ -160,6 +167,7 @@ export default function HomePage() {
               ...t,
               sshSession: null,
               termTree: t.termTree || { type: 'leaf', id: t.terminalIds?.[0] || 'term-1' },
+              gitPanes: Array.isArray(t.gitPanes) ? t.gitPanes : [],
             }))
           );
         }
@@ -270,7 +278,7 @@ export default function HomePage() {
         sshSession: null,
         termTree: { type: 'leaf', id: `term-${Date.now()}` },
         fileExplorers: [],
-        showGit: false,
+        gitPanes: [],
         showContext: false,
         showRules: false,
         showBrowser: false,
@@ -345,6 +353,34 @@ export default function HomePage() {
     updateActiveTab({
       termTree: splitTermNode(activeTab.termTree, sourceTermId, newId, direction),
     });
+  };
+
+  const handleOpenGitForTerminal = async (termId: string) => {
+    let folderName = 'repo';
+    if (token && !activeTab.sshSession) {
+      try {
+        const res = await fetch(
+          `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(termId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data.cwd) {
+            folderName = data.cwd.split('/').filter(Boolean).pop() || data.cwd;
+          }
+        }
+      } catch {
+        // Fallback
+      }
+    }
+    if (activeTab.gitPanes.some((gp) => gp.folderName === folderName)) {
+      setConfirmDuplicateGit({ termId, folderName });
+      return;
+    }
+    updateActiveTab({
+      gitPanes: [...activeTab.gitPanes, { id: `git-${Date.now()}`, termId, folderName }],
+      maximizedBlock: null,
+    });
+    setActiveBlock('git');
   };
 
   const handleOpenFilesForTerminal = async (termId: string) => {
@@ -525,11 +561,8 @@ export default function HomePage() {
                           )}
                           {termMeta[termId]?.isGit && (
                             <button
-                              onClick={() => {
-                                updateActiveTab({ showGit: true, maximizedBlock: null });
-                                setActiveBlock('git');
-                              }}
-                              title="Open Git panel"
+                              onClick={() => handleOpenGitForTerminal(termId)}
+                              title="Open Git panel for this terminal"
                               style={{
                                 background: 'transparent',
                                 border: 'none',
@@ -748,7 +781,7 @@ export default function HomePage() {
               });
             }
 
-            if (paneType === 'git' && activeTab.showGit && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'git')) {
+            if (paneType === 'git' && activeTab.gitPanes.length > 0 && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'git')) {
               const isMax = activeTab.maximizedBlock === 'git';
               const isLeft = paneOrder.indexOf('git') < paneOrder.indexOf('terminal');
               return (
@@ -771,37 +804,44 @@ export default function HomePage() {
                       flex: isMax ? 1 : undefined,
                       flexShrink: isMax ? 1 : 0,
                       height: '100%',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 6,
                     }}
                   >
-                    <BlockFrame
-                      title="Git"
-                      icon={<GitBranch size={13} color="var(--accent)" />}
-                      active={activeBlock === 'git'}
-                      maximized={isMax}
-                      draggableHeader
-                      onHeaderDragStart={() => {
-                        dragPaneRef.current = 'git';
-                      }}
-                      onHeaderDrop={() => movePane('git')}
-                      onFocus={() => setActiveBlock('git')}
-                      onToggleMaximize={() =>
-                        updateActiveTab({
-                          maximizedBlock: isMax ? null : 'git',
-                        })
-                      }
-                      onClose={() =>
-                        updateActiveTab({
-                          showGit: false,
-                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
-                        })
-                      }
-                    >
-                      <GitPanel
-                        token={token}
-                        termId={firstTermId(activeTab.termTree)}
-                        onOpenFile={handleSelectFile}
-                      />
-                    </BlockFrame>
+                    {activeTab.gitPanes.map((gp) => (
+                      <div key={gp.id} style={{ flex: 1, minHeight: 120, height: '100%' }}>
+                        <BlockFrame
+                          title={`Git (${gp.folderName})`}
+                          icon={<GitBranch size={13} color="var(--accent)" />}
+                          active={activeBlock === 'git'}
+                          maximized={isMax}
+                          draggableHeader
+                          onHeaderDragStart={() => {
+                            dragPaneRef.current = 'git';
+                          }}
+                          onHeaderDrop={() => movePane('git')}
+                          onFocus={() => setActiveBlock('git')}
+                          onToggleMaximize={() =>
+                            updateActiveTab({
+                              maximizedBlock: isMax ? null : 'git',
+                            })
+                          }
+                          onClose={() =>
+                            updateActiveTab({
+                              gitPanes: activeTab.gitPanes.filter((item) => item.id !== gp.id),
+                              maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                            })
+                          }
+                        >
+                          <GitPanel
+                            token={token}
+                            termId={gp.termId}
+                            onOpenFile={handleSelectFile}
+                          />
+                        </BlockFrame>
+                      </div>
+                    ))}
                   </div>
                   {!isMax && isLeft && (
                     <div style={resizerStyle} onMouseDown={(e) => startResize('git', e, 1)} />
@@ -1087,7 +1127,6 @@ export default function HomePage() {
 
         <WidgetBar
           showFiles={activeTab.fileExplorers.length > 0}
-          showGit={activeTab.showGit}
           showContext={activeTab.showContext}
           showRules={activeTab.showRules}
           showBrowser={activeTab.showBrowser}
@@ -1098,7 +1137,6 @@ export default function HomePage() {
                 activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
             })
           }
-          onToggleGit={() => updateActiveTab({ showGit: !activeTab.showGit })}
           onToggleContext={() => updateActiveTab({ showContext: !activeTab.showContext })}
           onToggleRules={() => updateActiveTab({ showRules: !activeTab.showRules })}
           onToggleBrowser={() => updateActiveTab({ showBrowser: !activeTab.showBrowser })}
@@ -1117,6 +1155,80 @@ export default function HomePage() {
         onClose={() => setShowSshModal(false)}
         onConnected={(session) => updateActiveTab({ sshSession: session, preview: null })}
       />
+
+      {confirmDuplicateGit && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 130,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <div
+            style={{
+              width: 340,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600 }}>Git Tab Already Open</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              A Git tab for <strong style={{ color: 'var(--text-primary)' }}>{confirmDuplicateGit.folderName}</strong> is already open. Do you want to open it again?
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                onClick={() => setConfirmDuplicateGit(null)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  updateActiveTab({
+                    gitPanes: [
+                      ...activeTab.gitPanes,
+                      { id: `git-${Date.now()}`, termId: confirmDuplicateGit.termId, folderName: confirmDuplicateGit.folderName },
+                    ],
+                    maximizedBlock: null,
+                  });
+                  setActiveBlock('git');
+                  setConfirmDuplicateGit(null);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'var(--accent)',
+                  color: '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Open Again
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {activeTab.preview && (
         <div

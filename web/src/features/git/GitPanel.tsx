@@ -30,6 +30,7 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
   const [diffModal, setDiffModal] = useState<{ filePath: string; staged: boolean; diff: string } | null>(null);
   const [commits, setCommits] = useState<Array<{ hash: string; message: string; time: string }>>([]);
   const [branches, setBranches] = useState<Array<{ name: string; current: boolean }>>([]);
+  const [showCommitBox, setShowCommitBox] = useState(true);
   const [showCommits, setShowCommits] = useState(false);
   const [showBranches, setShowBranches] = useState(false);
   const [confirmAction, setConfirmAction] = useState<
@@ -202,65 +203,89 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
       {status?.isRepo && (
         <>
           <div style={{ padding: 8, borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <input
-              placeholder="Commit message..."
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleCommitAll();
-              }}
+            <button
+              onClick={() => setShowCommitBox((v) => !v)}
               style={{
-                width: '100%',
-                padding: '6px 8px',
-                borderRadius: 5,
-                border: '1px solid var(--border)',
-                background: 'var(--bg-root)',
-                color: 'var(--text-primary)',
-                fontSize: 12,
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-muted)',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: 0,
               }}
-            />
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                disabled={busy || !message.trim()}
-                onClick={handleCommitAll}
-                style={{
-                  flex: 1,
-                  padding: '6px 8px',
-                  borderRadius: 5,
-                  border: 'none',
-                  background: 'var(--accent)',
-                  color: '#0b0f14',
-                  fontWeight: 600,
-                  fontSize: 11.5,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                }}
-              >
-                <Check size={12} /> Commit {status.staged.length > 0 ? 'Staged' : 'All'}
-              </button>
-              <button
-                disabled={busy || status.unstaged.length === 0}
-                onClick={() => postGit('/api/git/stage-all', {})}
-                style={{
-                  padding: '6px 8px',
-                  borderRadius: 5,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-elevated)',
-                  color: 'var(--text-primary)',
-                  fontSize: 11.5,
-                  cursor: 'pointer',
-                }}
-              >
-                Stage All
-              </button>
-            </div>
+            >
+              {showCommitBox ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              CHANGES & COMMIT
+            </button>
+            {showCommitBox && (
+              <>
+                <input
+                  placeholder="Commit message..."
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) handleCommitAll();
+                  }}
+                  style={{
+                    width: '100%',
+                    padding: '6px 8px',
+                    borderRadius: 5,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-root)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12,
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    disabled={busy || !message.trim()}
+                    onClick={handleCommitAll}
+                    style={{
+                      flex: 1,
+                      padding: '6px 8px',
+                      borderRadius: 5,
+                      border: 'none',
+                      background: 'var(--accent)',
+                      color: '#0b0f14',
+                      fontWeight: 600,
+                      fontSize: 11.5,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <Check size={12} /> Commit {status.staged.length > 0 ? 'Staged' : 'All'}
+                  </button>
+                  <button
+                    disabled={busy || status.unstaged.length === 0}
+                    onClick={() => postGit('/api/git/stage-all', {})}
+                    style={{
+                      padding: '6px 8px',
+                      borderRadius: 5,
+                      border: '1px solid var(--border)',
+                      background: 'var(--bg-elevated)',
+                      color: 'var(--text-primary)',
+                      fontSize: 11.5,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Stage All
+                  </button>
+                </div>
+              </>
+            )}
           </div>
 
           <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ paddingBottom: 6 }}>
+            {showCommitBox && (
+              <>
+                <div style={{ paddingBottom: 6 }}>
               <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginBottom: 4 }}>
                 STAGED ({status.staged.length})
               </div>
@@ -315,6 +340,8 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
                 </div>
               ))}
             </div>
+              </>
+            )}
 
             {showCommits && (
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>

@@ -141,11 +141,23 @@ export function FileExplorer({
     }
   };
 
+  const DIMMED_NAMES = new Set([
+    'node_modules',
+    '.next',
+    '.git',
+    'dist',
+    'out',
+    'build',
+    'coverage',
+    '.cache',
+  ]);
+
   const renderTreeEntries = (list: FileEntry[], depth = 0): React.ReactNode =>
     list
       .filter((entry) => showHidden || !entry.name.startsWith('.'))
       .map((entry) => {
         const isOpen = Boolean(expanded[entry.path]);
+        const isDimmed = DIMMED_NAMES.has(entry.name);
         return (
           <div key={entry.path}>
             <button
@@ -159,8 +171,9 @@ export function FileExplorer({
                 background: 'transparent',
                 border: 'none',
                 color: 'var(--text-primary)',
-                padding: `5px 8px 5px ${8 + depth * 14}px`,
-                borderRadius: 6,
+                opacity: isDimmed ? 0.48 : 1,
+                padding: '4px 8px',
+                borderRadius: 5,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 6,
@@ -181,7 +194,11 @@ export function FileExplorer({
                 {entry.name}
               </span>
             </button>
-            {entry.isDirectory && isOpen && renderTreeEntries(expanded[entry.path], depth + 1)}
+            {entry.isDirectory && isOpen && (
+              <div style={{ borderLeft: '1px solid rgba(139, 148, 158, 0.18)', marginLeft: 12 }}>
+                {renderTreeEntries(expanded[entry.path], depth + 1)}
+              </div>
+            )}
           </div>
         );
       });

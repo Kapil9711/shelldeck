@@ -1,16 +1,14 @@
 'use client';
 
-import { Activity, BookOpen, FolderTree, GitBranch, Globe, KeyRound, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, FolderTree, Globe, KeyRound, Sparkles, Terminal } from 'lucide-react';
 
 interface WidgetBarProps {
   showFiles: boolean;
-  showGit: boolean;
   showContext: boolean;
   showRules: boolean;
   showBrowser: boolean;
   showSystem: boolean;
   onToggleFiles: () => void;
-  onToggleGit: () => void;
   onToggleContext: () => void;
   onToggleRules: () => void;
   onToggleBrowser: () => void;
@@ -21,13 +19,11 @@ interface WidgetBarProps {
 
 export function WidgetBar({
   showFiles,
-  showGit,
   showContext,
   showRules,
   showBrowser,
   showSystem,
   onToggleFiles,
-  onToggleGit,
   onToggleContext,
   onToggleRules,
   onToggleBrowser,
@@ -66,9 +62,6 @@ export function WidgetBar({
       </button>
       <button onClick={onToggleFiles} title="Toggle File Explorer" style={btnStyle(showFiles)}>
         <FolderTree size={17} />
-      </button>
-      <button onClick={onToggleGit} title="Toggle Git" style={btnStyle(showGit)}>
-        <GitBranch size={17} />
       </button>
       <button onClick={onToggleContext} title="Toggle Shared AI Context" style={btnStyle(showContext)}>
         <Sparkles size={17} />
