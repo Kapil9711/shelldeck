@@ -4,6 +4,7 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { execFile } = require('child_process');
 const crypto = require('crypto');
 const express = require('express');
 const { WebSocketServer } = require('ws');
@@ -58,6 +59,28 @@ async function startServer() {
       loadAvg: os.loadavg().map((n) => Number(n.toFixed(2))),
       memUsedPct: Math.round(((totalMem - freeMem) / totalMem) * 100),
       memTotalGb: Number((totalMem / 1024 ** 3).toFixed(1)),
+    });
+  });
+
+  app.get('/api/system/has-vscode', (_req, res) => {
+    execFile('which', ['code'], (err) => {
+      const hasApp = fs.existsSync('/Applications/Visual Studio Code.app');
+      res.json({ available: !err || hasApp });
+    });
+  });
+
+  app.post('/api/system/open-vscode', (req, res) => {
+    const filePath = req.body?.path ? path.resolve(String(req.body.path)) : '';
+    if (!filePath) return res.status(400).json({ error: 'Missing path' });
+    execFile('code', [filePath], (err) => {
+      if (err) {
+        execFile('open', ['-a', 'Visual Studio Code', filePath], (openErr) => {
+          if (openErr) return res.status(400).json({ error: openErr.message });
+          res.json({ ok: true });
+        });
+        return;
+      }
+      res.json({ ok: true });
     });
   });
 

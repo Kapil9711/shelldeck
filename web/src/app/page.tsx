@@ -735,6 +735,7 @@ export default function HomePage() {
                           token={token}
                           sshId={activeTab.sshSession?.id || null}
                           initialPath={pane.initialPath}
+                          mode={pane.initialPath ? 'tree' : 'browser'}
                           onSelectFile={handleSelectFile}
                         />
                     </BlockFrame>
@@ -795,7 +796,11 @@ export default function HomePage() {
                         })
                       }
                     >
-                      <GitPanel token={token} termId={firstTermId(activeTab.termTree)} />
+                      <GitPanel
+                        token={token}
+                        termId={firstTermId(activeTab.termTree)}
+                        onOpenFile={handleSelectFile}
+                      />
                     </BlockFrame>
                   </div>
                   {!isMax && isLeft && (
@@ -1117,32 +1122,48 @@ export default function HomePage() {
         <div
           style={{
             position: 'fixed',
-            inset: 18,
-            maxWidth: 800,
-            margin: '0 auto',
+            inset: 0,
             zIndex: 120,
-            background: 'var(--bg-panel)',
-            border: '1px solid var(--border)',
-            borderRadius: 10,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
             display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
           }}
         >
-          <BlockFrame
-            title={activeTab.preview.path}
-            icon={<FileText size={13} color="var(--accent-blue)" />}
-            active
-            onClose={() => updateActiveTab({ preview: null })}
+          <div
+            style={{
+              width: 800,
+              height: '85vh',
+              minWidth: 360,
+              minHeight: 300,
+              maxWidth: '95vw',
+              maxHeight: '95vh',
+              resize: 'both',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            }}
           >
-            <FilePreview
-              preview={activeTab.preview}
-              token={token}
+            <BlockFrame
+              title={activeTab.preview.path}
+              icon={<FileText size={13} color="var(--accent-blue)" />}
+              active
               onClose={() => updateActiveTab({ preview: null })}
-              onUpdated={(next) => updateActiveTab({ preview: next })}
-            />
-          </BlockFrame>
+            >
+              <FilePreview
+                preview={activeTab.preview}
+                token={token}
+                onClose={() => updateActiveTab({ preview: null })}
+                onUpdated={(next) => updateActiveTab({ preview: next })}
+              />
+            </BlockFrame>
+          </div>
         </div>
       )}
     </div>

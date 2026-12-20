@@ -39,7 +39,10 @@ async function listLocalDir(targetPath) {
  * @param {string} filePath
  */
 async function readLocalPreview(filePath) {
-  const resolved = path.resolve(filePath);
+  const expanded = filePath.startsWith('~')
+    ? path.join(os.homedir(), filePath.slice(1))
+    : filePath;
+  const resolved = path.resolve(expanded);
   const stat = await fs.stat(resolved);
   if (stat.isDirectory()) {
     throw new Error('Cannot preview a directory');

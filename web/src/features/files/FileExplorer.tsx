@@ -3,15 +3,11 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowUp,
-  Braces,
-  Code2,
+  ChevronDown,
+  ChevronRight,
   Eye,
   EyeOff,
   FileText,
-  Folder,
-  Image as ImageIcon,
-  KeyRound,
-  Terminal as TerminalIcon,
 } from 'lucide-react';
 
 function getFileIcon(name: string, isDirectory: boolean) {
@@ -70,14 +66,23 @@ interface FileExplorerProps {
   token: string;
   sshId: string | null;
   initialPath?: string;
+  mode?: 'browser' | 'tree';
   onSelectFile: (filePath: string) => void;
   onPathChange?: (path: string) => void;
 }
 
-export function FileExplorer({ token, sshId, initialPath, onSelectFile, onPathChange }: FileExplorerProps) {
+export function FileExplorer({
+  token,
+  sshId,
+  initialPath,
+  mode = 'browser',
+  onSelectFile,
+  onPathChange,
+}: FileExplorerProps) {
   const [currentPath, setCurrentPath] = useState<string>('');
   const [parentPath, setParentPath] = useState<string>('');
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [expanded, setExpanded] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState<string>('');
   const [showHidden, setShowHidden] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -111,9 +116,75 @@ export function FileExplorer({ token, sshId, initialPath, onSelectFile, onPathCh
   };
 
   useEffect(() => {
-    if (token) loadDir(initialPath || (sshId ? '/' : undefined));
+    if (token) {
+      setExpanded({});
+      loadDir(mode === 'tree' ? initialPath : initialPath || (sshId ? '/' : undefined));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, sshId, initialPath]);
+  }, [token, sshId, initialPath, mode]);
+
+  const toggleTreeFolder = async (folderPath: string) => {
+    if (expanded[folderPath]) {
+      setExpanded((prev) => {
+        const next = { ...prev };
+        delete next[folderPath];
+        return next;
+      });
+      return;
+    }
+    const params = new URLSearchParams({ token, path: folderPath });
+    if (sshId) params.set('sshId', sshId);
+    const res = await fetch(`/api/files?${params.toString()}`);
+    if (res.ok) {
+      const data = await res.json();
+      setExpanded((prev) => ({ ...prev, [folderPath]: data.entries }));
+    }
+  };
+
+  const renderTreeEntries = (list: FileEntry[], depth = 0): React.ReactNode =>
+    list
+      .filter((entry) => showHidden || !entry.name.startsWith('.'))
+      .map((entry) => {
+        const isOpen = Boolean(expanded[entry.path]);
+        return (
+          <div key={entry.path}>
+            <button
+              draggable
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/plain', entry.path);
+              }}
+              onClick={() => (entry.isDirectory ? toggleTreeFolder(entry.path) : onSelectFile(entry.path))}
+              style={{
+                width: '100%',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-primary)',
+                padding: `5px 8px 5px ${8 + depth * 14}px`,
+                borderRadius: 6,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12.5,
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              {entry.isDirectory ? (
+                isOpen ? <ChevronDown size={12} color="var(--text-muted)" /> : <ChevronRight size={12} color="var(--text-muted)" />
+              ) : (
+                <span style={{ width: 12, flexShrink: 0 }} />
+              )}
+              {getFileIcon(entry.name, entry.isDirectory)}
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {entry.name}
+              </span>
+            </button>
+            {entry.isDirectory && isOpen && renderTreeEntries(expanded[entry.path], depth + 1)}
+          </div>
+        );
+      });
 
   return (
     <div
@@ -136,21 +207,23 @@ export function FileExplorer({ token, sshId, initialPath, onSelectFile, onPathCh
           color: 'var(--text-muted)',
         }}
       >
-        <button
-          onClick={() => loadDir(parentPath)}
-          title="Up one level"
-          style={{
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border)',
-            color: 'var(--text-primary)',
-            borderRadius: 4,
-            padding: 4,
-            cursor: 'pointer',
-            display: 'flex',
-          }}
-        >
-          <ArrowUp size={12} />
-        </button>
+        {mode === 'browser' && (
+          <button
+            onClick={() => loadDir(parentPath)}
+            title="Up one level"
+            style={{
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-primary)',
+              borderRadius: 4,
+              padding: 4,
+              cursor: 'pointer',
+              display: 'flex',
+            }}
+          >
+            <ArrowUp size={12} />
+          </button>
+        )}
         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {currentPath || '~'}
         </span>
@@ -176,9 +249,11 @@ export function FileExplorer({ token, sshId, initialPath, onSelectFile, onPathCh
       )}
 
       <div style={{ flex: 1, overflowY: 'auto', padding: 6 }}>
-        {entries
-          .filter((entry) => showHidden || !entry.name.startsWith('.'))
-          .map((entry) => (
+        {mode === 'tree'
+          ? renderTreeEntries(entries)
+          : entries
+              .filter((entry) => showHidden || !entry.name.startsWith('.'))
+              .map((entry) => (
           <button
             key={entry.path}
             draggable

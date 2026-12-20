@@ -1,7 +1,38 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Code, Edit3, Eye, RotateCw, Save } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { Code, Eye, RotateCw, Save } from 'lucide-react';
+
+const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
+
+function getMonacoLanguage(ext?: string): string {
+  switch ((ext || '').toLowerCase()) {
+    case '.ts':
+    case '.tsx':
+      return 'typescript';
+    case '.js':
+    case '.jsx':
+    case '.mjs':
+      return 'javascript';
+    case '.json':
+      return 'json';
+    case '.css':
+      return 'css';
+    case '.html':
+    case '.htm':
+      return 'html';
+    case '.md':
+      return 'markdown';
+    case '.sh':
+    case '.zsh':
+      return 'shell';
+    case '.py':
+      return 'python';
+    default:
+      return 'plaintext';
+  }
+}
 
 export interface PreviewData {
   path: string;
@@ -75,15 +106,14 @@ function renderMarkdownHtml(md: string): string {
 
 export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
-  const [editMode, setEditMode] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmSave, setConfirmSave] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const isMarkdown = preview?.kind === 'text' && preview?.ext === '.md';
   const isHtml = preview?.kind === 'text' && (preview?.ext === '.html' || preview?.ext === '.htm');
 
   useEffect(() => {
-    setEditMode(false);
     setDraft(preview?.content || '');
   }, [preview?.path, preview?.content]);
 
@@ -99,10 +129,10 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
       if (res.ok) {
         const updated = await res.json();
         onUpdated?.(updated);
-        setEditMode(false);
       }
     } finally {
       setSaving(false);
+      setConfirmSave(false);
     }
   };
 
@@ -154,49 +184,26 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
             </button>
           )}
           <div style={{ display: 'flex', gap: 6 }}>
-            {editMode ? (
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                style={{
-                  background: 'var(--accent)',
-                  border: 'none',
-                  color: '#0b0f14',
-                  fontWeight: 600,
-                  borderRadius: 5,
-                  padding: '3px 9px',
-                  fontSize: 11,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Save size={12} /> {saving ? 'Saving...' : 'Save'}
-              </button>
-            ) : (
-              <button
-                onClick={() => {
-                  setDraft(preview.content || '');
-                  setEditMode(true);
-                }}
-                style={{
-                  background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text-primary)',
-                  borderRadius: 5,
-                  padding: '3px 8px',
-                  fontSize: 11,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
-              >
-                <Edit3 size={12} /> Edit
-              </button>
-            )}
-            {(isMarkdown || isHtml) && !editMode && (
+            <button
+              onClick={() => setConfirmSave(true)}
+              disabled={saving}
+              style={{
+                background: 'var(--accent)',
+                border: 'none',
+                color: '#0b0f14',
+                fontWeight: 600,
+                borderRadius: 5,
+                padding: '3px 9px',
+                fontSize: 11,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 4,
+              }}
+            >
+              <Save size={12} /> {saving ? 'Saving...' : 'Save'}
+            </button>
+            {(isMarkdown || isHtml) && (
               <button
                 onClick={() => setRawMode((v) => !v)}
                 style={{
@@ -213,7 +220,7 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
                 }}
               >
                 {rawMode ? <Eye size={12} /> : <Code size={12} />}
-                {rawMode ? 'Rendered' : 'Raw'}
+                {rawMode ? 'Rendered' : 'Code'}
               </button>
             )}
           </div>
@@ -253,61 +260,7 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
         </div>
       )}
 
-      {preview.kind === 'text' && editMode && (
-        <div style={{ flex: 1, overflow: 'auto', background: 'var(--bg-root)' }}>
-          <div style={{ position: 'relative', minHeight: '100%' }}>
-            <pre
-              aria-hidden
-              style={{
-                position: 'relative',
-                margin: 0,
-                padding: 14,
-                fontSize: 12.5,
-                lineHeight: 1.55,
-                fontFamily: '"JetBrains Mono", "SF Mono", Menlo, monospace',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                pointerEvents: 'none',
-                minHeight: '100%',
-              }}
-              dangerouslySetInnerHTML={{
-                __html:
-                  draft
-                    .split('\n')
-                    .map((l) => highlightLine(l, preview.ext))
-                    .join('\n') + '\n',
-              }}
-            />
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              spellCheck={false}
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                margin: 0,
-                padding: 14,
-                border: 'none',
-                outline: 'none',
-                resize: 'none',
-                overflow: 'hidden',
-                background: 'transparent',
-                color: 'transparent',
-                caretColor: '#e6edf3',
-                fontSize: 12.5,
-                lineHeight: 1.55,
-                fontFamily: '"JetBrains Mono", "SF Mono", Menlo, monospace',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-              }}
-            />
-          </div>
-        </div>
-      )}
-
-      {preview.kind === 'text' && !editMode && isMarkdown && !rawMode && (
+      {preview.kind === 'text' && isMarkdown && !rawMode && (
         <div
           style={{
             flex: 1,
@@ -321,7 +274,7 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
         />
       )}
 
-      {preview.kind === 'text' && !editMode && isHtml && !rawMode && (
+      {preview.kind === 'text' && isHtml && !rawMode && (
         <iframe
           key={reloadKey}
           src={`/api/files/raw?token=${encodeURIComponent(token || '')}&path=${encodeURIComponent(preview.path)}`}
@@ -330,33 +283,97 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
         />
       )}
 
-      {preview.kind === 'text' && !editMode && (!isMarkdown || rawMode) && (!isHtml || rawMode) && (
+      {preview.kind === 'text' && (!isMarkdown || rawMode) && (!isHtml || rawMode) && (
+        <div style={{ flex: 1, overflow: 'hidden' }}>
+          <MonacoEditor
+            height="100%"
+            theme="shelldeck-dark"
+            beforeMount={(monaco) => {
+              monaco.editor.defineTheme('shelldeck-dark', {
+                base: 'vs-dark',
+                inherit: true,
+                rules: [],
+                colors: {
+                  'editor.background': '#0b0f14',
+                  'editorGutter.background': '#0b0f14',
+                },
+              });
+            }}
+            language={getMonacoLanguage(preview.ext)}
+            value={draft}
+            onChange={(val) => setDraft(val ?? '')}
+            options={{
+              minimap: { enabled: false },
+              fontSize: 13,
+              tabSize: 2,
+              wordWrap: 'on',
+              automaticLayout: true,
+            }}
+          />
+        </div>
+      )}
+
+      {confirmSave && (
         <div
           style={{
-            flex: 1,
-            overflow: 'auto',
-            padding: '10px 0',
-            fontSize: 12.5,
-            lineHeight: 1.55,
-            fontFamily: '"JetBrains Mono", "SF Mono", Menlo, monospace',
-            color: 'var(--text-primary)',
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 140,
           }}
         >
-          {(preview.content || '').split('\n').map((line, i) => (
-            <div
-              key={i}
-              style={{
-                padding: '0 14px',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-              }}
-            >
-              <span style={{ display: 'inline-block', width: 42, color: 'var(--text-muted)', userSelect: 'none' }}>
-                {i + 1}
-              </span>
-              <span dangerouslySetInnerHTML={{ __html: highlightLine(line, preview.ext) }} />
+          <div
+            style={{
+              width: 320,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              padding: 16,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600 }}>Save Changes?</div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Save changes to <strong style={{ color: 'var(--text-primary)' }}>{preview.name}</strong>?
             </div>
-          ))}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                onClick={() => setConfirmSave(false)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSave}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'var(--accent)',
+                  color: '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

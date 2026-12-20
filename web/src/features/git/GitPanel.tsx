@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Edit2, GitBranch, Minus, Plus, RotateCw, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Edit2, FileCog, GitBranch, Globe, Minus, Plus, RotateCw, Trash2, X } from 'lucide-react';
 
 interface GitFile {
   path: string;
@@ -18,9 +18,10 @@ interface GitStatus {
 interface GitPanelProps {
   token: string;
   termId: string;
+  onOpenFile?: (filePath: string) => void;
 }
 
-export function GitPanel({ token, termId }: GitPanelProps) {
+export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
   const [cwd, setCwd] = useState('');
   const [status, setStatus] = useState<GitStatus | null>(null);
   const [message, setMessage] = useState('');
@@ -143,21 +144,57 @@ export function GitPanel({ token, termId }: GitPanelProps) {
             {status?.isRepo ? status.branch || 'detached' : 'Not a git repo'}
           </span>
         </div>
-        <button
-          onClick={loadStatus}
-          title="Refresh Git status"
-          style={{
-            background: 'var(--bg-elevated)',
-            border: '1px solid var(--border)',
-            color: 'var(--text-muted)',
-            borderRadius: 4,
-            padding: 4,
-            cursor: 'pointer',
-            display: 'flex',
-          }}
-        >
-          <RotateCw size={12} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          {status?.isRepo && onOpenFile && (
+            <button
+              onClick={() => onOpenFile(`${cwd}/.git/config`)}
+              title="Open local .git/config"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                color: 'var(--accent-blue)',
+                borderRadius: 4,
+                padding: 4,
+                cursor: 'pointer',
+                display: 'flex',
+              }}
+            >
+              <FileCog size={12} />
+            </button>
+          )}
+          {onOpenFile && (
+            <button
+              onClick={() => onOpenFile('~/.gitconfig')}
+              title="Open global ~/.gitconfig"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                color: 'var(--accent)',
+                borderRadius: 4,
+                padding: 4,
+                cursor: 'pointer',
+                display: 'flex',
+              }}
+            >
+              <Globe size={12} />
+            </button>
+          )}
+          <button
+            onClick={loadStatus}
+            title="Refresh Git status"
+            style={{
+              background: 'var(--bg-elevated)',
+              border: '1px solid var(--border)',
+              color: 'var(--text-muted)',
+              borderRadius: 4,
+              padding: 4,
+              cursor: 'pointer',
+              display: 'flex',
+            }}
+          >
+            <RotateCw size={12} />
+          </button>
+        </div>
       </div>
 
       {error && <div style={{ padding: 8, color: 'var(--danger)' }}>{error}</div>}
@@ -457,7 +494,8 @@ export function GitPanel({ token, termId }: GitPanelProps) {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0,0,0,0.65)',
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -531,7 +569,8 @@ export function GitPanel({ token, termId }: GitPanelProps) {
           style={{
             position: 'fixed',
             inset: 0,
-            background: 'rgba(0,0,0,0.65)',
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -609,19 +648,34 @@ export function GitPanel({ token, termId }: GitPanelProps) {
         <div
           style={{
             position: 'fixed',
-            inset: 18,
-            maxWidth: 800,
-            margin: '0 auto',
+            inset: 0,
             zIndex: 120,
-            background: 'var(--bg-panel)',
-            border: '1px solid var(--border)',
-            borderRadius: 10,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
             display: 'flex',
-            flexDirection: 'column',
-            overflow: 'hidden',
-            boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
           }}
         >
+          <div
+            style={{
+              width: 800,
+              height: '85vh',
+              minWidth: 360,
+              minHeight: 300,
+              maxWidth: '95vw',
+              maxHeight: '95vh',
+              resize: 'both',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            }}
+          >
           <div
             style={{
               padding: '10px 14px',
@@ -706,6 +760,7 @@ export function GitPanel({ token, termId }: GitPanelProps) {
                 </div>
               );
             })}
+          </div>
           </div>
         </div>
       )}
