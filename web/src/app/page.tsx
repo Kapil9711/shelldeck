@@ -20,7 +20,7 @@ import { ScriptsPanel } from '@/features/scripts/ScriptsPanel';
 import { DockerModal } from '@/features/docker/DockerModal';
 import { CommandPalette } from '@/shared/CommandPalette';
 import { WorkspaceModal } from '@/shared/WorkspaceModal';
-import { SettingsModal } from '@/shared/SettingsModal';
+import { AppearancePrefs, DEFAULT_PREFS, SettingsModal } from '@/shared/SettingsModal';
 
 const TerminalPane = dynamic(
   () => import('@/features/terminal/TerminalPane').then((m) => m.TerminalPane),
@@ -123,11 +123,12 @@ export default function HomePage() {
   const [showPalette, setShowPalette] = useState(false);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [prefs, setPrefs] = useState<AppearancePrefs>(DEFAULT_PREFS);
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string; password?: string; state: Record<string, unknown> }>>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState('home');
   const [dockerSession, setDockerSession] = useState<{ id: string; name: string } | null>(null);
   const [confirmDuplicateGit, setConfirmDuplicateGit] = useState<{ termId: string; folderName: string } | null>(null);
-  const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>('terminal');
+  const [activeBlock, setActiveBlock] = useState<string>('term-1');
 
   const [filesWidth, setFilesWidth] = useState(270);
   const [previewWidth, setPreviewWidth] = useState(360);
@@ -172,6 +173,41 @@ export default function HomePage() {
   const updateActiveTab = (patch: Partial<TabState>) => {
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, ...patch } : t)));
   };
+
+  useEffect(() => {
+    try {
+      const savedPrefs = localStorage.getItem('shelldeck:prefs');
+      if (savedPrefs) setPrefs({ ...DEFAULT_PREFS, ...JSON.parse(savedPrefs) });
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--accent', prefs.accent);
+    if (prefs.theme === 'midnight') {
+      root.style.setProperty('--bg-root', '#05070a');
+      root.style.setProperty('--bg-panel', '#0c1016');
+    } else if (prefs.theme === 'dracula') {
+      root.style.setProperty('--bg-root', '#191a21');
+      root.style.setProperty('--bg-panel', '#21222c');
+    } else if (prefs.theme === 'tokyonight') {
+      root.style.setProperty('--bg-root', '#1a1b26');
+      root.style.setProperty('--bg-panel', '#24283b');
+    } else if (prefs.theme === 'nord') {
+      root.style.setProperty('--bg-root', '#242933');
+      root.style.setProperty('--bg-panel', '#2e3440');
+    } else if (prefs.theme === 'monokai') {
+      root.style.setProperty('--bg-root', '#1e1f1c');
+      root.style.setProperty('--bg-panel', '#272822');
+    } else {
+      root.style.setProperty('--bg-root', '#0b0f14');
+      root.style.setProperty('--bg-panel', '#11161d');
+    }
+    if (!hydrated) return;
+    try {
+      localStorage.setItem('shelldeck:prefs', JSON.stringify(prefs));
+    } catch {}
+  }, [hydrated, prefs]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -564,7 +600,7 @@ export default function HomePage() {
                       title="Terminal"
                       badge={activeTab.sshSession ? activeTab.sshSession.label : 'local'}
                       icon={<Terminal size={13} color="var(--accent)" />}
-                      active={activeBlock === 'terminal'}
+                      active={activeBlock === termId}
                       maximized={activeTab.maximizedBlock === 'terminal'}
                       draggableHeader
                       onHeaderDragStart={() => {
@@ -669,7 +705,7 @@ export default function HomePage() {
                           </button>
                         </div>
                       }
-                      onFocus={() => setActiveBlock('terminal')}
+                      onFocus={() => setActiveBlock(termId)}
                       onToggleMaximize={() =>
                         updateActiveTab({
                           maximizedBlock: activeTab.maximizedBlock === 'terminal' ? null : 'terminal',
@@ -1326,6 +1362,8 @@ export default function HomePage() {
 
       <SettingsModal
         open={showSettingsModal}
+        prefs={prefs}
+        onChangePrefs={setPrefs}
         onClose={() => setShowSettingsModal(false)}
         onImported={() => window.location.reload()}
       />

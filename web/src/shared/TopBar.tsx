@@ -50,21 +50,21 @@ export function TopBar({
   return (
     <header
       style={{
-        height: 44,
+        height: 36,
         background: 'var(--bg-panel)',
         borderBottom: '1px solid var(--border)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '0 12px',
-        gap: 10,
+        padding: '0 10px',
+        gap: 8,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, overflow: 'hidden' }}>
-        <Terminal size={16} color="var(--accent)" />
-        <span style={{ fontWeight: 600, fontSize: 13, letterSpacing: 0.3 }}>ShellDeck</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        <Terminal size={16} color="var(--accent)" style={{ flexShrink: 0 }} />
+        <span style={{ fontWeight: 600, fontSize: 13, letterSpacing: 0.3, flexShrink: 0 }}>ShellDeck</span>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 8, flex: 1, minWidth: 0, overflowX: 'auto' }}>
           {tabs.map((tab) => {
             const active = tab.id === activeTabId;
             return (
@@ -80,10 +80,11 @@ export function TopBar({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 6,
-                  fontSize: 12,
+                  padding: '2px 8px',
+                  borderRadius: 5,
+                  fontSize: 11.5,
                   cursor: 'pointer',
+                  flexShrink: 0,
                   background: active ? 'var(--bg-elevated)' : 'transparent',
                   border: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
                   color: active ? 'var(--text-primary)' : 'var(--text-muted)',
