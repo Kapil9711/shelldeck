@@ -84,6 +84,74 @@ async function startServer() {
     });
   });
 
+  app.get('/api/processes', (_req, res) => {
+    execFile('ps', ['-axo', 'pid=,pcpu=,pmem=,comm='], (err, stdout) => {
+      if (err) return res.status(500).json({ error: err.message });
+      const list = stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const parts = line.trim().split(/\s+/);
+          const pid = Number(parts[0]);
+          const cpu = Number(parts[1]) || 0;
+          const mem = Number(parts[2]) || 0;
+          const name = parts.slice(3).join(' ');
+          return { pid, cpu, mem, name };
+        })
+        .filter((p) => Number.isFinite(p.pid) && p.name);
+      res.json({ processes: list });
+    });
+  });
+
+  app.post('/api/processes/kill', (req, res) => {
+    const pid = Number(req.body?.pid);
+    if (!Number.isFinite(pid) || pid <= 0) return res.status(400).json({ error: 'Invalid PID' });
+    try {
+      process.kill(pid, 'SIGTERM');
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/processes/:pid', (req, res) => {
+    const pid = Number(req.params.pid);
+    if (!Number.isFinite(pid) || pid <= 0) return res.status(400).json({ error: 'Invalid PID' });
+
+    const run = (cmd, args) =>
+      new Promise((resolve) => {
+        execFile(cmd, args, (err, stdout) => resolve(err ? '' : stdout));
+      });
+
+    Promise.all([
+      run('ps', ['-p', String(pid), '-o', 'pid=,ppid=,user=,stat=,etime=,pcpu=,pmem=,command=']),
+      run('ps', ['-M', '-p', String(pid)]),
+      run('lsof', ['-nP', '-i', '-a', '-p', String(pid)]),
+      run('ps', ['eww', '-p', String(pid)]),
+    ]).then(([infoOut, threadsOut, lsofOut, envOut]) => {
+      const infoParts = infoOut.trim().split(/\s+/);
+      const threads = Math.max(1, threadsOut.split('\n').filter(Boolean).length - 1);
+      const ports = lsofOut
+        .split('\n')
+        .filter((l) => l.includes('LISTEN') || l.includes('TCP') || l.includes('UDP'))
+        .map((l) => l.trim());
+      const envLine = envOut.split('\n')[1] || '';
+      res.json({
+        pid,
+        ppid: infoParts[1] || '-',
+        user: infoParts[2] || '-',
+        stat: infoParts[3] || '-',
+        etime: infoParts[4] || '-',
+        cpu: infoParts[5] || '0',
+        mem: infoParts[6] || '0',
+        command: infoParts.slice(7).join(' ') || '-',
+        threads,
+        ports,
+        env: envLine.trim(),
+      });
+    });
+  });
+
   app.get('/api/terminal/cwd', async (req, res) => {
     const { termId } = req.query;
     const cwd = await getPtyCwd(termId ? String(termId) : '');

@@ -6,7 +6,20 @@ import { Code, Eye, RotateCw, Save } from 'lucide-react';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
-function getMonacoLanguage(ext?: string): string {
+function getMonacoLanguage(ext?: string, name?: string): string {
+  const lowerName = (name || '').toLowerCase();
+  if (
+    lowerName === '.zshrc' ||
+    lowerName === '.bashrc' ||
+    lowerName === '.bash_profile' ||
+    lowerName === '.zprofile' ||
+    lowerName.startsWith('.env')
+  ) {
+    return 'shell';
+  }
+  if (lowerName === '.gitconfig' || lowerName === '.npmrc' || lowerName === 'config') {
+    return 'ini';
+  }
   switch ((ext || '').toLowerCase()) {
     case '.ts':
     case '.tsx':
@@ -299,7 +312,7 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
                 },
               });
             }}
-            language={getMonacoLanguage(preview.ext)}
+            language={getMonacoLanguage(preview.ext, preview.name)}
             value={draft}
             onChange={(val) => setDraft(val ?? '')}
             options={{

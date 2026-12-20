@@ -1,17 +1,19 @@
 'use client';
 
-import { Activity, BookOpen, FolderTree, Globe, KeyRound, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, Cpu, FolderTree, Globe, KeyRound, Sparkles, Terminal } from 'lucide-react';
 
 interface WidgetBarProps {
   showFiles: boolean;
   showContext: boolean;
   showRules: boolean;
   showBrowser: boolean;
+  showProcesses: boolean;
   showSystem: boolean;
   onToggleFiles: () => void;
   onToggleContext: () => void;
   onToggleRules: () => void;
   onToggleBrowser: () => void;
+  onToggleProcesses: () => void;
   onToggleSystem: () => void;
   onOpenSsh: () => void;
   onAddTerminal: () => void;
@@ -22,11 +24,13 @@ export function WidgetBar({
   showContext,
   showRules,
   showBrowser,
+  showProcesses,
   showSystem,
   onToggleFiles,
   onToggleContext,
   onToggleRules,
   onToggleBrowser,
+  onToggleProcesses,
   onToggleSystem,
   onOpenSsh,
   onAddTerminal,
@@ -71,6 +75,9 @@ export function WidgetBar({
       </button>
       <button onClick={onToggleBrowser} title="Toggle Web Browser" style={btnStyle(showBrowser)}>
         <Globe size={17} />
+      </button>
+      <button onClick={onToggleProcesses} title="Toggle Processes (htop)" style={btnStyle(showProcesses)}>
+        <Cpu size={17} />
       </button>
       <button onClick={onOpenSsh} title="SSH Quick Connect (.pem)" style={btnStyle(false)}>
         <KeyRound size={17} />

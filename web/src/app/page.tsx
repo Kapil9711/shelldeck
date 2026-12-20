@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BookOpen, Columns2, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, Columns2, Cpu, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
 import { WidgetBar } from '@/shared/WidgetBar';
@@ -10,6 +10,7 @@ import { FileExplorer } from '@/features/files/FileExplorer';
 import { FilePreview, PreviewData } from '@/features/files/FilePreview';
 import { SshModal } from '@/features/ssh/SshModal';
 import { SystemWidget } from '@/features/system/SystemWidget';
+import { ProcessesPanel } from '@/features/system/ProcessesPanel';
 import { GitPanel } from '@/features/git/GitPanel';
 import { ContextPanel } from '@/features/context/ContextPanel';
 import { RulesPanel } from '@/features/context/RulesPanel';
@@ -80,6 +81,7 @@ interface TabState extends WorkspaceTab {
   showContext: boolean;
   showRules: boolean;
   showBrowser: boolean;
+  showProcesses: boolean;
   scriptsTermId: string | null;
   showSystem: boolean;
   preview: PreviewData | null;
@@ -101,6 +103,7 @@ export default function HomePage() {
       showContext: false,
       showRules: false,
       showBrowser: false,
+      showProcesses: false,
       scriptsTermId: null,
       showSystem: false,
       preview: null,
@@ -110,7 +113,7 @@ export default function HomePage() {
   const [activeTabId, setActiveTabId] = useState('tab-1');
   const [showSshModal, setShowSshModal] = useState(false);
   const [confirmDuplicateGit, setConfirmDuplicateGit] = useState<{ termId: string; folderName: string } | null>(null);
-  const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'>('terminal');
+  const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>('terminal');
 
   const [filesWidth, setFilesWidth] = useState(270);
   const [previewWidth, setPreviewWidth] = useState(360);
@@ -118,11 +121,12 @@ export default function HomePage() {
   const [contextWidth, setContextWidth] = useState(300);
   const [rulesWidth, setRulesWidth] = useState(320);
   const [browserWidth, setBrowserWidth] = useState(420);
+  const [processesWidth, setProcessesWidth] = useState(340);
   const [scriptsWidth, setScriptsWidth] = useState(280);
   const [systemWidth, setSystemWidth] = useState(240);
   const [hydrated, setHydrated] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [paneOrder, setPaneOrder] = useState<Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'>>([
+  const [paneOrder, setPaneOrder] = useState<Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>>([
     'terminal',
     'preview',
     'files',
@@ -130,13 +134,14 @@ export default function HomePage() {
     'context',
     'rules',
     'browser',
+    'processes',
     'scripts',
     'system',
   ]);
-  const dragPaneRef = useRef<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system' | null>(null);
-  const draggingRef = useRef<{ target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'; startX: number; startW: number; sign: 1 | -1 } | null>(null);
+  const dragPaneRef = useRef<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system' | null>(null);
+  const draggingRef = useRef<{ target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'; startX: number; startW: number; sign: 1 | -1 } | null>(null);
 
-  const movePane = (target: 'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system') => {
+  const movePane = (target: 'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system') => {
     const src = dragPaneRef.current;
     dragPaneRef.current = null;
     if (!src || src === target) return;
@@ -173,7 +178,7 @@ export default function HomePage() {
         }
         if (data.activeTabId) setActiveTabId(data.activeTabId);
         if (Array.isArray(data.paneOrder)) {
-          const defaults: Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'> = [
+          const defaults: Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'> = [
             'terminal',
             'preview',
             'files',
@@ -181,6 +186,7 @@ export default function HomePage() {
             'context',
             'rules',
             'browser',
+            'processes',
             'scripts',
             'system',
           ];
@@ -238,6 +244,7 @@ export default function HomePage() {
       else if (target === 'context') setContextWidth(next);
       else if (target === 'rules') setRulesWidth(next);
       else if (target === 'browser') setBrowserWidth(next);
+      else if (target === 'processes') setProcessesWidth(next);
       else if (target === 'scripts') setScriptsWidth(next);
       else if (target === 'system') setSystemWidth(next);
     };
@@ -254,9 +261,9 @@ export default function HomePage() {
     };
   }, []);
 
-  const startResize = (target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system', e: React.MouseEvent, sign: 1 | -1) => {
+  const startResize = (target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system', e: React.MouseEvent, sign: 1 | -1) => {
     e.preventDefault();
-    const widthMap = { files: filesWidth, preview: previewWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, scripts: scriptsWidth, system: systemWidth };
+    const widthMap = { files: filesWidth, preview: previewWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, processes: processesWidth, scripts: scriptsWidth, system: systemWidth };
     draggingRef.current = {
       target,
       startX: e.clientX,
@@ -282,6 +289,7 @@ export default function HomePage() {
         showContext: false,
         showRules: false,
         showBrowser: false,
+        showProcesses: false,
         scriptsTermId: null,
         showSystem: false,
         preview: null,
@@ -1024,6 +1032,10 @@ export default function HomePage() {
               );
             }
 
+            if (paneType === 'processes') {
+              return null;
+            }
+
             if (paneType === 'scripts' && activeTab.scriptsTermId && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'scripts')) {
               const isMax = activeTab.maximizedBlock === 'scripts';
               const isLeft = paneOrder.indexOf('scripts') < paneOrder.indexOf('terminal');
@@ -1130,6 +1142,7 @@ export default function HomePage() {
           showContext={activeTab.showContext}
           showRules={activeTab.showRules}
           showBrowser={activeTab.showBrowser}
+          showProcesses={activeTab.showProcesses}
           showSystem={activeTab.showSystem}
           onToggleFiles={() =>
             updateActiveTab({
@@ -1140,6 +1153,7 @@ export default function HomePage() {
           onToggleContext={() => updateActiveTab({ showContext: !activeTab.showContext })}
           onToggleRules={() => updateActiveTab({ showRules: !activeTab.showRules })}
           onToggleBrowser={() => updateActiveTab({ showBrowser: !activeTab.showBrowser })}
+          onToggleProcesses={() => updateActiveTab({ showProcesses: !activeTab.showProcesses })}
           onToggleSystem={() => updateActiveTab({ showSystem: !activeTab.showSystem })}
           onOpenSsh={() => setShowSshModal(true)}
           onAddTerminal={() => {
@@ -1155,6 +1169,48 @@ export default function HomePage() {
         onClose={() => setShowSshModal(false)}
         onConnected={(session) => updateActiveTab({ sshSession: session, preview: null })}
       />
+
+      <footer
+        style={{
+          height: 26,
+          background: 'var(--bg-panel)',
+          borderTop: '1px solid var(--border)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: '0 12px',
+          fontSize: 11,
+          color: 'var(--text-muted)',
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {[
+            { label: '.zshrc', path: '~/.zshrc' },
+            { label: '.bashrc', path: '~/.bashrc' },
+            { label: '.npmrc', path: '~/.npmrc' },
+          ].map((item) => (
+            <button
+              key={item.path}
+              onClick={() => handleSelectFile(item.path)}
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                color: 'var(--text-primary)',
+                fontSize: 10.5,
+                cursor: 'pointer',
+                padding: '1px 7px',
+                borderRadius: 4,
+              }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--bg-elevated)')}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+        <span>ShellDeck</span>
+      </footer>
 
       {confirmDuplicateGit && (
         <div
@@ -1226,6 +1282,50 @@ export default function HomePage() {
                 Open Again
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab.showProcesses && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 120,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
+          }}
+        >
+          <div
+            style={{
+              width: '92vw',
+              maxWidth: 1200,
+              height: 'calc(100vh - 36px)',
+              minWidth: 520,
+              minHeight: 340,
+              maxHeight: 'calc(100vh - 36px)',
+              resize: 'both',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            }}
+          >
+            <BlockFrame
+              title="Processes"
+              icon={<Cpu size={13} color="var(--accent)" />}
+              active
+              onClose={() => updateActiveTab({ showProcesses: false })}
+            >
+              <ProcessesPanel token={token} />
+            </BlockFrame>
           </div>
         </div>
       )}
