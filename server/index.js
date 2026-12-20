@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const http = require('http');
+const net = require('net');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
@@ -12,7 +13,7 @@ const { WebSocketServer } = require('ws');
 const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
 const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc } = require('./features/files/fileService');
-const { connectSsh, attachSshShell, listSshDir, readSshPreview } = require('./features/ssh/sshService');
+const { connectSsh, attachSshShell, listSshDir, readSshPreview, writeSshFile, createSshEntry, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
 const {
   getGitStatus,
   stageFile,
@@ -49,15 +50,52 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  app.get('/api/system', (_req, res) => {
+  app.get('/api/system', async (req, res) => {
+    const sshId = req.query.sshId ? String(req.query.sshId) : '';
+    if (sshId) {
+      try {
+        const out = await execSshCommand(
+          sshId,
+          'hostname && uname -srm && nproc && cat /proc/loadavg && free -m'
+        );
+        const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+        const hostname = lines[0] || 'remote';
+        const platform = lines[1] || 'Linux';
+        const cpus = Number(lines[2]) || 1;
+        const loadParts = (lines[3] || '').split(/\s+/);
+        const loadAvg = loadParts.slice(0, 3).map((n) => Number(n) || 0);
+        const memLine = lines.find((l) => l.startsWith('Mem:')) || '';
+        const memParts = memLine.split(/\s+/);
+        const totalMb = Number(memParts[1]) || 1;
+        const usedMb = Number(memParts[2]) || 0;
+        return res.json({
+          hostname,
+          platform,
+          cpus,
+          cpuModel: 'Remote CPU',
+          uptimeSec: 0,
+          loadAvg,
+          memUsedPct: Math.round((usedMb / totalMb) * 100),
+          memUsedGb: Number((usedMb / 1024).toFixed(2)),
+          memTotalGb: Number((totalMb / 1024).toFixed(1)),
+        });
+      } catch (err) {
+        return res.status(400).json({ error: err.message });
+      }
+    }
+
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
+    const cpuList = os.cpus();
     res.json({
       hostname: os.hostname(),
       platform: `${os.platform()} ${os.arch()}`,
+      cpus: cpuList.length,
+      cpuModel: cpuList[0]?.model || 'CPU',
       uptimeSec: Math.floor(os.uptime()),
       loadAvg: os.loadavg().map((n) => Number(n.toFixed(2))),
       memUsedPct: Math.round(((totalMem - freeMem) / totalMem) * 100),
+      memUsedGb: Number(((totalMem - freeMem) / 1024 ** 3).toFixed(2)),
       memTotalGb: Number((totalMem / 1024 ** 3).toFixed(1)),
     });
   });
@@ -84,10 +122,10 @@ async function startServer() {
     });
   });
 
-  app.get('/api/processes', (_req, res) => {
-    execFile('ps', ['-axo', 'pid=,pcpu=,pmem=,comm='], (err, stdout) => {
-      if (err) return res.status(500).json({ error: err.message });
-      const list = stdout
+  app.get('/api/processes', async (req, res) => {
+    const sshId = req.query.sshId ? String(req.query.sshId) : '';
+    const parsePs = (stdout) =>
+      stdout
         .split('\n')
         .filter(Boolean)
         .map((line) => {
@@ -99,15 +137,32 @@ async function startServer() {
           return { pid, cpu, mem, name };
         })
         .filter((p) => Number.isFinite(p.pid) && p.name);
-      res.json({ processes: list });
+
+    if (sshId) {
+      try {
+        const out = await execSshCommand(sshId, 'ps -eo pid=,pcpu=,pmem=,comm=');
+        return res.json({ processes: parsePs(out) });
+      } catch (err) {
+        return res.status(400).json({ error: err.message });
+      }
+    }
+
+    execFile('ps', ['-axo', 'pid=,pcpu=,pmem=,comm='], (err, stdout) => {
+      if (err) return res.status(500).json({ error: err.message });
+      res.json({ processes: parsePs(stdout) });
     });
   });
 
-  app.post('/api/processes/kill', (req, res) => {
+  app.post('/api/processes/kill', async (req, res) => {
     const pid = Number(req.body?.pid);
+    const sshId = req.body?.sshId ? String(req.body.sshId) : '';
     if (!Number.isFinite(pid) || pid <= 0) return res.status(400).json({ error: 'Invalid PID' });
     try {
-      process.kill(pid, 'SIGTERM');
+      if (sshId) {
+        await execSshCommand(sshId, `kill -TERM ${pid}`);
+      } else {
+        process.kill(pid, 'SIGTERM');
+      }
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -198,9 +253,30 @@ async function startServer() {
 
   app.post('/api/files/write', async (req, res) => {
     try {
-      const { path: filePath, content } = req.body;
+      const { path: filePath, content, sshId } = req.body;
       if (!filePath) return res.status(400).json({ error: 'Missing path' });
-      res.json(await writeLocalFile(String(filePath), String(content ?? '')));
+      const data = sshId
+        ? await writeSshFile(String(sshId), String(filePath), String(content ?? ''))
+        : await writeLocalFile(String(filePath), String(content ?? ''));
+      res.json(data);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/files/create', async (req, res) => {
+    try {
+      const { parentPath, name, isDirectory, sshId } = req.body;
+      if (!parentPath || !name) return res.status(400).json({ error: 'Missing parentPath or name' });
+      if (sshId) {
+        const target = path.posix.join(String(parentPath), String(name));
+        res.json(await createSshEntry(String(sshId), target, Boolean(isDirectory)));
+      } else {
+        const target = path.join(path.resolve(String(parentPath)), String(name));
+        if (isDirectory) await fs.promises.mkdir(target, { recursive: true });
+        else await fs.promises.writeFile(target, '', 'utf8');
+        res.json({ ok: true, path: target });
+      }
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -236,9 +312,30 @@ async function startServer() {
 
   app.post('/api/files/write', async (req, res) => {
     try {
-      const { path: filePath, content } = req.body;
+      const { path: filePath, content, sshId } = req.body;
       if (!filePath) return res.status(400).json({ error: 'Missing path' });
-      res.json(await writeLocalFile(String(filePath), String(content ?? '')));
+      const data = sshId
+        ? await writeSshFile(String(sshId), String(filePath), String(content ?? ''))
+        : await writeLocalFile(String(filePath), String(content ?? ''));
+      res.json(data);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/files/create', async (req, res) => {
+    try {
+      const { parentPath, name, isDirectory, sshId } = req.body;
+      if (!parentPath || !name) return res.status(400).json({ error: 'Missing parentPath or name' });
+      if (sshId) {
+        const target = path.posix.join(String(parentPath), String(name));
+        res.json(await createSshEntry(String(sshId), target, Boolean(isDirectory)));
+      } else {
+        const target = path.join(path.resolve(String(parentPath)), String(name));
+        if (isDirectory) await fs.promises.mkdir(target, { recursive: true });
+        else await fs.promises.writeFile(target, '', 'utf8');
+        res.json({ ok: true, path: target });
+      }
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
@@ -257,10 +354,115 @@ async function startServer() {
     try {
       const id = crypto.randomUUID();
       const result = await connectSsh({ id, ...req.body });
+      if (req.body.saveProfile) {
+        await saveProfile(req.body);
+      }
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
+  });
+
+  app.get('/api/ssh/profiles', async (_req, res) => {
+    res.json({ profiles: await listProfiles() });
+  });
+
+  app.delete('/api/ssh/profiles/:id', async (req, res) => {
+    res.json({ profiles: await deleteProfile(req.params.id) });
+  });
+
+  app.get('/api/docker/containers', (_req, res) => {
+    execFile('docker', ['ps', '--format', '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}'], (err, stdout) => {
+      if (err) return res.json({ containers: [], error: err.message });
+      const containers = stdout
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
+          const [id, name, image, status] = line.split('|');
+          return { id, name, image, status };
+        });
+      res.json({ containers });
+    });
+  });
+
+  app.get('/api/ports', async (req, res) => {
+    const sshId = req.query.sshId ? String(req.query.sshId) : '';
+    if (sshId) {
+      try {
+        const out = await execSshCommand(sshId, 'ss -tulpn 2>/dev/null || netstat -tulpn 2>/dev/null');
+        const seen = new Set();
+        const ports = [];
+        for (const line of out.split('\n').slice(1)) {
+          const m = line.match(/:(\d+)\s/);
+          if (m) {
+            const port = Number(m[1]);
+            if (!seen.has(port)) {
+              seen.add(port);
+              ports.push({ port, command: 'remote', pid: 0 });
+            }
+          }
+        }
+        return res.json({ ports: ports.sort((a, b) => a.port - b.port) });
+      } catch {
+        return res.json({ ports: [] });
+      }
+    }
+
+    execFile('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], (err, stdout) => {
+      if (err) return res.json({ ports: [] });
+      const seen = new Set();
+      const ports = [];
+      for (const line of stdout.split('\n').slice(1)) {
+        const parts = line.trim().split(/\s+/);
+        if (parts.length < 9) continue;
+        const command = parts[0];
+        const pid = Number(parts[1]);
+        const addr = parts[8];
+        const m = addr.match(/:(\d+)$/);
+        if (m) {
+          const port = Number(m[1]);
+          if (!seen.has(port)) {
+            seen.add(port);
+            ports.push({ port, command, pid });
+          }
+        }
+      }
+      res.json({ ports: ports.sort((a, b) => a.port - b.port) });
+    });
+  });
+
+  app.get('/api/network/devices', (_req, res) => {
+    execFile('arp', ['-a'], (err, stdout) => {
+      if (err) return res.json({ devices: [] });
+      const devices = [];
+      for (const line of stdout.split('\n')) {
+        const m = line.match(/^(\S+)\s+\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+(\S+)/);
+        if (m && m[3] !== '(incomplete)') {
+          devices.push({ name: m[1] === '?' ? 'Unknown Device' : m[1], ip: m[2], mac: m[3] });
+        }
+      }
+      res.json({ devices });
+    });
+  });
+
+  app.get('/api/network/scan', async (req, res) => {
+    const ip = req.query.ip ? String(req.query.ip) : '';
+    if (!/^\d+\.\d+\.\d+\.\d+$/.test(ip)) return res.status(400).json({ error: 'Invalid IP' });
+    const commonPorts = [22, 80, 443, 3000, 3001, 4312, 5000, 5173, 8000, 8080, 8443, 27017];
+    const checkPort = (port) =>
+      new Promise((resolve) => {
+        const sock = net.connect({ host: ip, port, timeout: 400 }, () => {
+          sock.destroy();
+          resolve(port);
+        });
+        sock.on('error', () => resolve(null));
+        sock.on('timeout', () => {
+          sock.destroy();
+          resolve(null);
+        });
+      });
+    const results = await Promise.all(commonPorts.map(checkPort));
+    res.json({ ip, openPorts: results.filter((p) => p !== null) });
   });
 
   app.get('/api/git/status', async (req, res) => {
@@ -355,8 +557,13 @@ async function startServer() {
     }
   });
 
-  app.get('/api/context', async (_req, res) => {
+  app.get('/api/context', async (req, res) => {
     try {
+      const sshId = req.query.sshId ? String(req.query.sshId) : '';
+      if (sshId) {
+        await execSshCommand(sshId, 'mkdir -p ~/.shelldeck && [ -f ~/.shelldeck/context.md ] || echo "# ShellDeck Shared AI Context\n" > ~/.shelldeck/context.md');
+        return res.json(await readSshPreview(sshId, '~/.shelldeck/context.md'));
+      }
       res.json(await readContext());
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -365,14 +572,25 @@ async function startServer() {
 
   app.post('/api/context/append', async (req, res) => {
     try {
-      res.json(await appendContext(req.body.entry, req.body.source || 'user'));
+      const { entry, source, sshId } = req.body;
+      if (sshId) {
+        const cur = await readSshPreview(String(sshId), '~/.shelldeck/context.md').catch(() => ({ content: '# ShellDeck Shared AI Context\n\n' }));
+        const nextContent = `${cur.content}\n## [${source || 'user'}] ${new Date().toISOString()}\n${String(entry || '').trim()}\n`;
+        return res.json(await writeSshFile(String(sshId), cur.path || '~/.shelldeck/context.md', nextContent));
+      }
+      res.json(await appendContext(entry, source || 'user'));
     } catch (err) {
       res.status(400).json({ error: err.message });
     }
   });
 
-  app.post('/api/context/clear', async (_req, res) => {
+  app.post('/api/context/clear', async (req, res) => {
     try {
+      const sshId = req.body?.sshId ? String(req.body.sshId) : '';
+      if (sshId) {
+        const cur = await readSshPreview(sshId, '~/.shelldeck/context.md').catch(() => ({ path: '~/.shelldeck/context.md' }));
+        return res.json(await writeSshFile(sshId, cur.path, '# ShellDeck Shared AI Context\n\n'));
+      }
       res.json(await clearContext());
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -390,6 +608,13 @@ async function startServer() {
   app.get('/api/rules', async (req, res) => {
     try {
       const target = req.query.target === 'codex' ? 'codex' : 'agy';
+      const sshId = req.query.sshId ? String(req.query.sshId) : '';
+      if (sshId) {
+        const rel = target === 'codex' ? '~/.codex/AGENTS.md' : '~/.gemini/GEMINI.md';
+        const dir = target === 'codex' ? '~/.codex' : '~/.gemini';
+        await execSshCommand(sshId, `mkdir -p ${dir} && [ -f ${rel} ] || echo "# Global Rules\n" > ${rel}`);
+        return res.json(await readSshPreview(sshId, rel));
+      }
       res.json(await readGlobalRules(target));
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -399,6 +624,12 @@ async function startServer() {
   app.post('/api/rules', async (req, res) => {
     try {
       const target = req.body.target === 'codex' ? 'codex' : 'agy';
+      const sshId = req.body.sshId ? String(req.body.sshId) : '';
+      if (sshId) {
+        const rel = target === 'codex' ? '~/.codex/AGENTS.md' : '~/.gemini/GEMINI.md';
+        const cur = await readSshPreview(sshId, rel).catch(() => ({ path: rel }));
+        return res.json(await writeSshFile(sshId, cur.path, req.body.content));
+      }
       res.json(await writeGlobalRules(target, req.body.content));
     } catch (err) {
       res.status(400).json({ error: err.message });
@@ -421,10 +652,29 @@ async function startServer() {
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       const sshId = url.searchParams.get('sshId');
+      const dockerId = url.searchParams.get('dockerId');
       const termId = url.searchParams.get('termId');
       const cwd = url.searchParams.get('cwd');
       if (sshId) {
-        attachSshShell(sshId, ws);
+        attachSshShell(sshId, ws, cwd || undefined);
+      } else if (dockerId) {
+        const pty = require('node-pty');
+        const proc = pty.spawn('docker', ['exec', '-it', dockerId, '/bin/sh', '-c', 'command -v bash >/dev/null && exec bash || exec sh'], {
+          name: 'xterm-256color',
+          cols: 100,
+          rows: 30,
+          env: process.env,
+        });
+        proc.onData((data) => ws.readyState === ws.OPEN && ws.send(JSON.stringify({ type: 'data', data })));
+        proc.onExit(() => ws.readyState === ws.OPEN && ws.close());
+        ws.on('message', (raw) => {
+          try {
+            const msg = JSON.parse(raw.toString());
+            if (msg.type === 'data') proc.write(msg.data);
+            else if (msg.type === 'resize') proc.resize(Math.max(10, msg.cols), Math.max(4, msg.rows));
+          } catch {}
+        });
+        ws.on('close', () => proc.kill());
       } else {
         attachLocalPty(ws, termId || undefined, cwd || undefined);
       }

@@ -5,9 +5,10 @@ import { Check, Edit3, Save, Send, X } from 'lucide-react';
 
 interface RulesPanelProps {
   token: string;
+  sshId?: string | null;
 }
 
-export function RulesPanel({ token }: RulesPanelProps) {
+export function RulesPanel({ token, sshId }: RulesPanelProps) {
   const [target, setTarget] = useState<'agy' | 'codex'>('agy');
   const [filePath, setFilePath] = useState('');
   const [content, setContent] = useState('');
@@ -18,7 +19,9 @@ export function RulesPanel({ token }: RulesPanelProps) {
 
   const load = async (t: 'agy' | 'codex') => {
     if (!token) return;
-    const res = await fetch(`/api/rules?token=${encodeURIComponent(token)}&target=${t}`);
+    const q = new URLSearchParams({ token, target: t });
+    if (sshId) q.set('sshId', sshId);
+    const res = await fetch(`/api/rules?${q.toString()}`);
     if (res.ok) {
       const data = await res.json();
       setFilePath(data.path);
@@ -40,7 +43,7 @@ export function RulesPanel({ token }: RulesPanelProps) {
       const res = await fetch(`/api/rules?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target, content: draft }),
+        body: JSON.stringify({ target, content: draft, sshId: sshId || undefined }),
       });
       if (res.ok) {
         setContent(draft);

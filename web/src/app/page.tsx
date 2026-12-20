@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BookOpen, Columns2, Cpu, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, Columns2, Cpu, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
 import { WidgetBar } from '@/shared/WidgetBar';
@@ -11,11 +11,14 @@ import { FilePreview, PreviewData } from '@/features/files/FilePreview';
 import { SshModal } from '@/features/ssh/SshModal';
 import { SystemWidget } from '@/features/system/SystemWidget';
 import { ProcessesPanel } from '@/features/system/ProcessesPanel';
+import { NetworkPanel } from '@/features/system/NetworkPanel';
 import { GitPanel } from '@/features/git/GitPanel';
 import { ContextPanel } from '@/features/context/ContextPanel';
 import { RulesPanel } from '@/features/context/RulesPanel';
 import { BrowserPanel } from '@/features/browser/BrowserPanel';
 import { ScriptsPanel } from '@/features/scripts/ScriptsPanel';
+import { DockerModal } from '@/features/docker/DockerModal';
+import { CommandPalette } from '@/shared/CommandPalette';
 
 const TerminalPane = dynamic(
   () => import('@/features/terminal/TerminalPane').then((m) => m.TerminalPane),
@@ -82,6 +85,7 @@ interface TabState extends WorkspaceTab {
   showRules: boolean;
   showBrowser: boolean;
   showProcesses: boolean;
+  showNetwork: boolean;
   scriptsTermId: string | null;
   showSystem: boolean;
   preview: PreviewData | null;
@@ -104,6 +108,7 @@ export default function HomePage() {
       showRules: false,
       showBrowser: false,
       showProcesses: false,
+      showNetwork: false,
       scriptsTermId: null,
       showSystem: false,
       preview: null,
@@ -112,6 +117,9 @@ export default function HomePage() {
   ]);
   const [activeTabId, setActiveTabId] = useState('tab-1');
   const [showSshModal, setShowSshModal] = useState(false);
+  const [showDockerModal, setShowDockerModal] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [dockerSession, setDockerSession] = useState<{ id: string; name: string } | null>(null);
   const [confirmDuplicateGit, setConfirmDuplicateGit] = useState<{ termId: string; folderName: string } | null>(null);
   const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>('terminal');
 
@@ -158,6 +166,17 @@ export default function HomePage() {
   const updateActiveTab = (patch: Partial<TabState>) => {
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, ...patch } : t)));
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -290,6 +309,7 @@ export default function HomePage() {
         showRules: false,
         showBrowser: false,
         showProcesses: false,
+        showNetwork: false,
         scriptsTermId: null,
         showSystem: false,
         preview: null,
@@ -343,7 +363,12 @@ export default function HomePage() {
 
   const handleSplitTerminal = async (sourceTermId: string, direction: 'horizontal' | 'vertical') => {
     const newId = `term-${Date.now()}`;
-    if (token && !activeTab.sshSession) {
+    if (token && activeTab.sshSession) {
+      const sshPath = activeTab.fileExplorers[0]?.initialPath;
+      if (sshPath) {
+        setTermCwds((prev) => ({ ...prev, [newId]: sshPath }));
+      }
+    } else if (token && !activeTab.sshSession) {
       try {
         const res = await fetch(
           `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(sourceTermId)}`
@@ -632,10 +657,11 @@ export default function HomePage() {
                       }
                     >
                       <TerminalPane
-                        key={`${termId}-${activeTab.sshSession?.id || 'local'}`}
+                        key={`${termId}-${activeTab.sshSession?.id || dockerSession?.id || 'local'}`}
                         token={token}
                         termId={termId}
                         sshId={activeTab.sshSession?.id || null}
+                        dockerId={dockerSession?.id || null}
                         initialCwd={termCwds[termId]}
                       />
                     </BlockFrame>
@@ -906,7 +932,7 @@ export default function HomePage() {
                         })
                       }
                     >
-                      <ContextPanel token={token} />
+                      <ContextPanel token={token} sshId={activeTab.sshSession?.id || null} />
                     </BlockFrame>
                   </div>
                   {!isMax && isLeft && (
@@ -964,7 +990,7 @@ export default function HomePage() {
                         })
                       }
                     >
-                      <RulesPanel token={token} />
+                      <RulesPanel token={token} sshId={activeTab.sshSession?.id || null} />
                     </BlockFrame>
                   </div>
                   {!isMax && isLeft && (
@@ -1143,6 +1169,7 @@ export default function HomePage() {
           showRules={activeTab.showRules}
           showBrowser={activeTab.showBrowser}
           showProcesses={activeTab.showProcesses}
+          showNetwork={activeTab.showNetwork}
           showSystem={activeTab.showSystem}
           onToggleFiles={() =>
             updateActiveTab({
@@ -1154,8 +1181,10 @@ export default function HomePage() {
           onToggleRules={() => updateActiveTab({ showRules: !activeTab.showRules })}
           onToggleBrowser={() => updateActiveTab({ showBrowser: !activeTab.showBrowser })}
           onToggleProcesses={() => updateActiveTab({ showProcesses: !activeTab.showProcesses })}
+          onToggleNetwork={() => updateActiveTab({ showNetwork: !activeTab.showNetwork })}
           onToggleSystem={() => updateActiveTab({ showSystem: !activeTab.showSystem })}
           onOpenSsh={() => setShowSshModal(true)}
+          onOpenDocker={() => setShowDockerModal(true)}
           onAddTerminal={() => {
             updateActiveTab({ maximizedBlock: null });
             setActiveBlock('terminal');
@@ -1168,6 +1197,45 @@ export default function HomePage() {
         token={token}
         onClose={() => setShowSshModal(false)}
         onConnected={(session) => updateActiveTab({ sshSession: session, preview: null })}
+      />
+
+      <DockerModal
+        open={showDockerModal}
+        token={token}
+        onClose={() => setShowDockerModal(false)}
+        onAttach={(container) => {
+          updateActiveTab({ sshSession: null, preview: null });
+          setDockerSession(container);
+        }}
+      />
+
+      <CommandPalette
+        open={showPalette}
+        onClose={() => setShowPalette(false)}
+        actions={[
+          { id: 'new-tab', label: 'New Terminal Tab', hint: 'Tab', run: handleNewTab },
+          {
+            id: 'toggle-files',
+            label: 'Toggle File Explorer',
+            hint: 'Panel',
+            run: () =>
+              updateActiveTab({
+                fileExplorers: activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
+              }),
+          },
+          { id: 'toggle-context', label: 'Toggle AI Context', hint: 'Panel', run: () => updateActiveTab({ showContext: !activeTab.showContext }) },
+          { id: 'toggle-rules', label: 'Toggle Global AI Rules', hint: 'Panel', run: () => updateActiveTab({ showRules: !activeTab.showRules }) },
+          { id: 'toggle-browser', label: 'Toggle Web Browser', hint: 'Panel', run: () => updateActiveTab({ showBrowser: !activeTab.showBrowser }) },
+          { id: 'toggle-processes', label: 'Open Processes', hint: 'Modal', run: () => updateActiveTab({ showProcesses: !activeTab.showProcesses }) },
+          { id: 'open-ssh', label: 'SSH Quick Connect', hint: 'Modal', run: () => setShowSshModal(true) },
+          { id: 'open-docker', label: 'Docker Quick-Attach', hint: 'Modal', run: () => setShowDockerModal(true) },
+          ...tabs.map((t) => ({
+            id: `tab-${t.id}`,
+            label: `Switch to ${t.title}`,
+            hint: 'Tab',
+            run: () => setActiveTabId(t.id),
+          })),
+        ]}
       />
 
       <footer
@@ -1286,6 +1354,93 @@ export default function HomePage() {
         </div>
       )}
 
+      {activeTab.showSystem && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 120,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
+          }}
+        >
+          <div
+            style={{
+              width: 680,
+              height: 440,
+              minWidth: 420,
+              minHeight: 320,
+              maxWidth: '95vw',
+              maxHeight: '90vh',
+              resize: 'both',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            }}
+          >
+            <BlockFrame
+              title={activeTab.sshSession ? `System (${activeTab.sshSession.label})` : 'System (local)'}
+              icon={<Activity size={13} color="var(--accent)" />}
+              active
+              onClose={() => updateActiveTab({ showSystem: false })}
+            >
+              <SystemWidget token={token} sshId={activeTab.sshSession?.id || null} />
+            </BlockFrame>
+          </div>
+        </div>
+      )}
+
+      {activeTab.showNetwork && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 120,
+            background: 'rgba(5, 8, 12, 0.6)',
+            backdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 18,
+          }}
+        >
+          <div
+            style={{
+              width: '92vw',
+              maxWidth: 1100,
+              height: 'calc(100vh - 36px)',
+              minWidth: 520,
+              minHeight: 340,
+              resize: 'both',
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 10,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+            }}
+          >
+            <BlockFrame
+              title="Network & Open Ports"
+              icon={<Wifi size={13} color="var(--accent-blue)" />}
+              active
+              onClose={() => updateActiveTab({ showNetwork: false })}
+            >
+              <NetworkPanel token={token} sshId={activeTab.sshSession?.id || null} />
+            </BlockFrame>
+          </div>
+        </div>
+      )}
+
       {activeTab.showProcesses && (
         <div
           style={{
@@ -1324,7 +1479,7 @@ export default function HomePage() {
               active
               onClose={() => updateActiveTab({ showProcesses: false })}
             >
-              <ProcessesPanel token={token} />
+              <ProcessesPanel token={token} sshId={activeTab.sshSession?.id || null} />
             </BlockFrame>
           </div>
         </div>
@@ -1371,6 +1526,7 @@ export default function HomePage() {
               <FilePreview
                 preview={activeTab.preview}
                 token={token}
+                sshId={activeTab.sshSession?.id || null}
                 onClose={() => updateActiveTab({ preview: null })}
                 onUpdated={(next) => updateActiveTab({ preview: next })}
               />

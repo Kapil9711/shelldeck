@@ -1,7 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Trash2, X } from 'lucide-react';
+
+interface SshProfile {
+  id: string;
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  pemPath?: string;
+}
 
 interface SshModalProps {
   open: boolean;
@@ -16,26 +25,29 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
   const [username, setUsername] = useState('ubuntu');
   const [pemPath, setPemPath] = useState('');
   const [password, setPassword] = useState('');
+  const [saveProfile, setSaveProfile] = useState(true);
+  const [profiles, setProfiles] = useState<SshProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!open || !token) return;
+    fetch(`/api/ssh/profiles?token=${encodeURIComponent(token)}`)
+      .then((r) => (r.ok ? r.json() : { profiles: [] }))
+      .then((d) => setProfiles(d.profiles || []))
+      .catch(() => {});
+  }, [open, token]);
+
   if (!open) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const connectWith = async (payload: { host: string; port: number; username: string; pemPath?: string; password?: string; saveProfile?: boolean }) => {
     setLoading(true);
     setError('');
     try {
       const res = await fetch(`/api/ssh/connect?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          host,
-          port: Number(port) || 22,
-          username,
-          pemPath: pemPath.trim() || undefined,
-          password: password || undefined,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'SSH connection failed');
@@ -46,6 +58,18 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await connectWith({
+      host,
+      port: Number(port) || 22,
+      username,
+      pemPath: pemPath.trim() || undefined,
+      password: password || undefined,
+      saveProfile,
+    });
   };
 
   const inputStyle: React.CSSProperties = {
@@ -95,6 +119,54 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
           </button>
         </div>
 
+        {profiles.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>SAVED PROFILES</div>
+            {profiles.map((p) => (
+              <div
+                key={p.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '5px 8px',
+                  borderRadius: 6,
+                  background: 'var(--bg-root)',
+                  border: '1px solid var(--border)',
+                  fontSize: 12,
+                }}
+              >
+                <span
+                  onClick={() => {
+                    if (p.pemPath) {
+                      connectWith({ host: p.host, port: p.port, username: p.username, pemPath: p.pemPath });
+                    } else {
+                      setHost(p.host);
+                      setPort(String(p.port));
+                      setUsername(p.username);
+                      setPemPath('');
+                      setError('Enter password for this saved profile and click Connect.');
+                    }
+                  }}
+                  style={{ cursor: 'pointer', flex: 1, color: 'var(--accent-blue)' }}
+                >
+                  {p.name} ({p.port})
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch(`/api/ssh/profiles/${encodeURIComponent(p.id)}?token=${encodeURIComponent(token)}`, { method: 'DELETE' });
+                    if (res.ok) setProfiles((await res.json()).profiles || []);
+                  }}
+                  style={{ background: 'transparent', border: 'none', color: 'var(--danger)', cursor: 'pointer', display: 'flex' }}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div style={{ display: 'flex', gap: 8 }}>
           <input
             required
@@ -133,6 +205,11 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
           onChange={(e) => setPassword(e.target.value)}
           style={inputStyle}
         />
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)', cursor: 'pointer' }}>
+          <input type="checkbox" checked={saveProfile} onChange={(e) => setSaveProfile(e.target.checked)} />
+          Save host profile for 1-click reconnect
+        </label>
 
         {error && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{error}</div>}
 

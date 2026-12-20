@@ -5,9 +5,10 @@ import { Check, Edit3, Plus, RotateCw, Save, Trash2, X } from 'lucide-react';
 
 interface ContextPanelProps {
   token: string;
+  sshId?: string | null;
 }
 
-export function ContextPanel({ token }: ContextPanelProps) {
+export function ContextPanel({ token, sshId }: ContextPanelProps) {
   const [filePath, setFilePath] = useState('');
   const [content, setContent] = useState('');
   const [draft, setDraft] = useState('');
@@ -19,7 +20,9 @@ export function ContextPanel({ token }: ContextPanelProps) {
 
   const load = async () => {
     if (!token) return;
-    const res = await fetch(`/api/context?token=${encodeURIComponent(token)}`);
+    const q = new URLSearchParams({ token });
+    if (sshId) q.set('sshId', sshId);
+    const res = await fetch(`/api/context?${q.toString()}`);
     if (res.ok) {
       const data = await res.json();
       setFilePath(data.path);
@@ -42,7 +45,7 @@ export function ContextPanel({ token }: ContextPanelProps) {
     const res = await fetch(`/api/context/append?token=${encodeURIComponent(token)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entry, source }),
+      body: JSON.stringify({ entry, source, sshId: sshId || undefined }),
     });
     if (res.ok) {
       const data = await res.json();
@@ -58,7 +61,7 @@ export function ContextPanel({ token }: ContextPanelProps) {
       const res = await fetch(`/api/files/write?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: filePath, content: draft }),
+        body: JSON.stringify({ path: filePath, content: draft, sshId: sshId || undefined }),
       });
       if (res.ok) {
         setContent(draft);
@@ -74,6 +77,8 @@ export function ContextPanel({ token }: ContextPanelProps) {
   const handleClear = async () => {
     const res = await fetch(`/api/context/clear?token=${encodeURIComponent(token)}`, {
       method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sshId: sshId || undefined }),
     });
     if (res.ok) {
       const data = await res.json();

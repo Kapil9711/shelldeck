@@ -7,7 +7,9 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  FilePlus,
   FileText,
+  FolderPlus,
 } from 'lucide-react';
 
 function getFileIcon(name: string, isDirectory: boolean) {
@@ -84,6 +86,7 @@ export function FileExplorer({
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [expanded, setExpanded] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState<string>('');
+  const [creating, setCreating] = useState<{ isDirectory: boolean; name: string } | null>(null);
   const [showHidden, setShowHidden] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     return localStorage.getItem('shelldeck:showHidden') === 'true';
@@ -245,6 +248,36 @@ export function FileExplorer({
           {currentPath || '~'}
         </span>
         <button
+          onClick={() => setCreating({ isDirectory: false, name: '' })}
+          title="New File"
+          style={{
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            color: 'var(--text-muted)',
+            borderRadius: 4,
+            padding: 4,
+            cursor: 'pointer',
+            display: 'flex',
+          }}
+        >
+          <FilePlus size={12} />
+        </button>
+        <button
+          onClick={() => setCreating({ isDirectory: true, name: '' })}
+          title="New Folder"
+          style={{
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            color: 'var(--text-muted)',
+            borderRadius: 4,
+            padding: 4,
+            cursor: 'pointer',
+            display: 'flex',
+          }}
+        >
+          <FolderPlus size={12} />
+        </button>
+        <button
           onClick={toggleHidden}
           title={showHidden ? 'Hide dotfiles' : 'Show hidden files'}
           style={{
@@ -260,6 +293,50 @@ export function FileExplorer({
           {showHidden ? <Eye size={12} /> : <EyeOff size={12} />}
         </button>
       </div>
+
+      {creating && (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!creating.name.trim()) return;
+            const res = await fetch(`/api/files/create?token=${encodeURIComponent(token)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                parentPath: currentPath,
+                name: creating.name.trim(),
+                isDirectory: creating.isDirectory,
+                sshId: sshId || undefined,
+              }),
+            });
+            if (res.ok) {
+              setCreating(null);
+              loadDir(currentPath);
+            }
+          }}
+          style={{ padding: '6px 8px', borderBottom: '1px solid var(--border)', display: 'flex', gap: 6 }}
+        >
+          <input
+            autoFocus
+            placeholder={creating.isDirectory ? 'Folder name...' : 'File name...'}
+            value={creating.name}
+            onChange={(e) => setCreating({ ...creating, name: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setCreating(null);
+            }}
+            style={{
+              flex: 1,
+              padding: '4px 6px',
+              borderRadius: 4,
+              border: '1px solid var(--accent-blue)',
+              background: 'var(--bg-root)',
+              color: 'var(--text-primary)',
+              fontSize: 12,
+              outline: 'none',
+            }}
+          />
+        </form>
+      )}
 
       {error && (
         <div style={{ padding: 10, fontSize: 12, color: 'var(--danger)' }}>{error}</div>

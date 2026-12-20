@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, BookOpen, Cpu, FolderTree, Globe, KeyRound, Sparkles, Terminal } from 'lucide-react';
+import { Activity, BookOpen, Box, Cpu, FolderTree, Globe, KeyRound, Sparkles, Terminal, Wifi } from 'lucide-react';
 
 interface WidgetBarProps {
   showFiles: boolean;
@@ -8,14 +8,17 @@ interface WidgetBarProps {
   showRules: boolean;
   showBrowser: boolean;
   showProcesses: boolean;
+  showNetwork: boolean;
   showSystem: boolean;
   onToggleFiles: () => void;
   onToggleContext: () => void;
   onToggleRules: () => void;
   onToggleBrowser: () => void;
   onToggleProcesses: () => void;
+  onToggleNetwork: () => void;
   onToggleSystem: () => void;
   onOpenSsh: () => void;
+  onOpenDocker: () => void;
   onAddTerminal: () => void;
 }
 
@@ -25,14 +28,17 @@ export function WidgetBar({
   showRules,
   showBrowser,
   showProcesses,
+  showNetwork,
   showSystem,
   onToggleFiles,
   onToggleContext,
   onToggleRules,
   onToggleBrowser,
   onToggleProcesses,
+  onToggleNetwork,
   onToggleSystem,
   onOpenSsh,
+  onOpenDocker,
   onAddTerminal,
 }: WidgetBarProps) {
   const btnStyle = (active = false): React.CSSProperties => ({
@@ -76,11 +82,17 @@ export function WidgetBar({
       <button onClick={onToggleBrowser} title="Toggle Web Browser" style={btnStyle(showBrowser)}>
         <Globe size={17} />
       </button>
-      <button onClick={onToggleProcesses} title="Toggle Processes (htop)" style={btnStyle(showProcesses)}>
+      <button onClick={onToggleProcesses} title="Toggle Processes" style={btnStyle(showProcesses)}>
         <Cpu size={17} />
+      </button>
+      <button onClick={onToggleNetwork} title="Network & Open Ports" style={btnStyle(showNetwork)}>
+        <Wifi size={17} />
       </button>
       <button onClick={onOpenSsh} title="SSH Quick Connect (.pem)" style={btnStyle(false)}>
         <KeyRound size={17} />
+      </button>
+      <button onClick={onOpenDocker} title="Docker Quick-Attach" style={btnStyle(false)}>
+        <Box size={17} />
       </button>
       <button onClick={onToggleSystem} title="Toggle System Monitor" style={btnStyle(showSystem)}>
         <Activity size={17} />

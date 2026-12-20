@@ -24,7 +24,7 @@ interface ProcessDetails {
   env: string;
 }
 
-export function ProcessesPanel({ token }: { token: string }) {
+export function ProcessesPanel({ token, sshId }: { token: string; sshId?: string | null }) {
   const [processes, setProcesses] = useState<ProcessItem[]>([]);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'cpu' | 'mem' | 'pid' | 'name'>('cpu');
@@ -35,7 +35,9 @@ export function ProcessesPanel({ token }: { token: string }) {
   const load = async () => {
     if (!token) return;
     try {
-      const res = await fetch(`/api/processes?token=${encodeURIComponent(token)}`);
+      const q = new URLSearchParams({ token });
+      if (sshId) q.set('sshId', sshId);
+      const res = await fetch(`/api/processes?${q.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setProcesses(data.processes || []);
@@ -85,7 +87,7 @@ export function ProcessesPanel({ token }: { token: string }) {
     await fetch(`/api/processes/kill?token=${encodeURIComponent(token)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pid: killTarget.pid }),
+      body: JSON.stringify({ pid: killTarget.pid, sshId: sshId || undefined }),
     });
     if (selected?.pid === killTarget.pid) setSelected(null);
     setKillTarget(null);

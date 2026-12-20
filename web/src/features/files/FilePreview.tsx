@@ -60,6 +60,7 @@ export interface PreviewData {
 interface FilePreviewProps {
   preview: PreviewData | null;
   token?: string;
+  sshId?: string | null;
   onClose: () => void;
   onUpdated?: (next: PreviewData) => void;
 }
@@ -117,7 +118,7 @@ function renderMarkdownHtml(md: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
+export function FilePreview({ preview, token, sshId, onUpdated }: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -137,7 +138,7 @@ export function FilePreview({ preview, token, onUpdated }: FilePreviewProps) {
       const res = await fetch(`/api/files/write?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: preview.path, content: draft }),
+        body: JSON.stringify({ path: preview.path, content: draft, sshId: sshId || undefined }),
       });
       if (res.ok) {
         const updated = await res.json();

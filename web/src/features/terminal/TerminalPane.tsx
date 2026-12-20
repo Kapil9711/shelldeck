@@ -8,10 +8,11 @@ interface TerminalPaneProps {
   token: string;
   termId: string;
   sshId: string | null;
+  dockerId?: string | null;
   initialCwd?: string;
 }
 
-export function TerminalPane({ token, termId, sshId, initialCwd }: TerminalPaneProps) {
+export function TerminalPane({ token, termId, sshId, dockerId, initialCwd }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -40,6 +41,7 @@ export function TerminalPane({ token, termId, sshId, initialCwd }: TerminalPaneP
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const query = new URLSearchParams({ token, termId });
     if (sshId) query.set('sshId', sshId);
+    if (dockerId) query.set('dockerId', dockerId);
     if (initialCwd) query.set('cwd', initialCwd);
     const ws = new WebSocket(`${proto}//${window.location.host}/ws/terminal?${query.toString()}`);
     wsRef.current = ws;
