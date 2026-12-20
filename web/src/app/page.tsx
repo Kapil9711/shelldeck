@@ -19,6 +19,8 @@ import { BrowserPanel } from '@/features/browser/BrowserPanel';
 import { ScriptsPanel } from '@/features/scripts/ScriptsPanel';
 import { DockerModal } from '@/features/docker/DockerModal';
 import { CommandPalette } from '@/shared/CommandPalette';
+import { WorkspaceModal } from '@/shared/WorkspaceModal';
+import { SettingsModal } from '@/shared/SettingsModal';
 
 const TerminalPane = dynamic(
   () => import('@/features/terminal/TerminalPane').then((m) => m.TerminalPane),
@@ -119,6 +121,10 @@ export default function HomePage() {
   const [showSshModal, setShowSshModal] = useState(false);
   const [showDockerModal, setShowDockerModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
+  const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string; password?: string; state: Record<string, unknown> }>>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState('home');
   const [dockerSession, setDockerSession] = useState<{ id: string; name: string } | null>(null);
   const [confirmDuplicateGit, setConfirmDuplicateGit] = useState<{ termId: string; folderName: string } | null>(null);
   const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>('terminal');
@@ -182,9 +188,44 @@ export default function HomePage() {
     const params = new URLSearchParams(window.location.search);
     setToken(params.get('token') || '');
     try {
-      const saved = localStorage.getItem('shelldeck:workspace');
-      if (saved) {
-        const data = JSON.parse(saved);
+      const savedAll = localStorage.getItem('shelldeck:workspaces');
+      if (savedAll) {
+        const parsed = JSON.parse(savedAll);
+        if (Array.isArray(parsed.list) && parsed.list.length > 0) {
+          setWorkspaces(parsed.list);
+          const targetId = parsed.activeId || parsed.list[0].id;
+          setActiveWorkspaceId(targetId);
+          const activeWs = parsed.list.find((w: { id: string }) => w.id === targetId) || parsed.list[0];
+          const data = activeWs.state || {};
+          if (Array.isArray(data.tabs) && data.tabs.length > 0) {
+            setTabs(
+              data.tabs.map((t: TabState & { terminalIds?: string[] }) => ({
+                ...t,
+                sshSession: null,
+                termTree: t.termTree || { type: 'leaf', id: t.terminalIds?.[0] || 'term-1' },
+                gitPanes: Array.isArray(t.gitPanes) ? t.gitPanes : [],
+              }))
+            );
+          }
+          if (data.activeTabId) setActiveTabId(data.activeTabId);
+          if (Array.isArray(data.paneOrder)) setPaneOrder(data.paneOrder);
+          if (typeof data.filesWidth === 'number') setFilesWidth(data.filesWidth);
+          if (typeof data.previewWidth === 'number') setPreviewWidth(data.previewWidth);
+          if (typeof data.gitWidth === 'number') setGitWidth(data.gitWidth);
+          if (typeof data.contextWidth === 'number') setContextWidth(data.contextWidth);
+          if (typeof data.systemWidth === 'number') setSystemWidth(data.systemWidth);
+          setHydrated(true);
+          return;
+        }
+      }
+
+      // Migrate legacy shelldeck:workspace into "home" workspace
+      const legacy = localStorage.getItem('shelldeck:workspace');
+      if (legacy) {
+        const data = JSON.parse(legacy);
+        const homeWs = { id: 'home', name: 'home', state: data };
+        setWorkspaces([homeWs]);
+        setActiveWorkspaceId('home');
         if (Array.isArray(data.tabs) && data.tabs.length > 0) {
           setTabs(
             data.tabs.map((t: TabState & { terminalIds?: string[] }) => ({
@@ -196,27 +237,10 @@ export default function HomePage() {
           );
         }
         if (data.activeTabId) setActiveTabId(data.activeTabId);
-        if (Array.isArray(data.paneOrder)) {
-          const defaults: Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'> = [
-            'terminal',
-            'preview',
-            'files',
-            'git',
-            'context',
-            'rules',
-            'browser',
-            'processes',
-            'scripts',
-            'system',
-          ];
-          const merged = [...data.paneOrder, ...defaults.filter((p) => !data.paneOrder.includes(p))];
-          setPaneOrder(merged);
-        }
-        if (typeof data.filesWidth === 'number') setFilesWidth(data.filesWidth);
-        if (typeof data.previewWidth === 'number') setPreviewWidth(data.previewWidth);
-        if (typeof data.gitWidth === 'number') setGitWidth(data.gitWidth);
-        if (typeof data.contextWidth === 'number') setContextWidth(data.contextWidth);
-        if (typeof data.systemWidth === 'number') setSystemWidth(data.systemWidth);
+      } else {
+        setWorkspaces([{ id: 'home', name: 'home', state: {} }]);
+        setActiveWorkspaceId('home');
+        setShowWorkspaceModal(true);
       }
     } catch {
       // Ignore corrupt storage
@@ -227,23 +251,27 @@ export default function HomePage() {
   useEffect(() => {
     if (!hydrated) return;
     try {
+      const currentState = {
+        tabs: tabs.map((t) => ({ ...t, sshSession: null })),
+        activeTabId,
+        paneOrder,
+        filesWidth,
+        previewWidth,
+        gitWidth,
+        contextWidth,
+        systemWidth,
+      };
+      const updated = workspaces.some((w) => w.id === activeWorkspaceId)
+        ? workspaces.map((w) => (w.id === activeWorkspaceId ? { ...w, state: currentState } : w))
+        : [...workspaces, { id: activeWorkspaceId, name: activeWorkspaceId, state: currentState }];
       localStorage.setItem(
-        'shelldeck:workspace',
-        JSON.stringify({
-          tabs: tabs.map((t) => ({ ...t, sshSession: null })),
-          activeTabId,
-          paneOrder,
-          filesWidth,
-          previewWidth,
-          gitWidth,
-          contextWidth,
-          systemWidth,
-        })
+        'shelldeck:workspaces',
+        JSON.stringify({ activeId: activeWorkspaceId, list: updated })
       );
     } catch {
       // Ignore quota errors
     }
-  }, [hydrated, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, systemWidth]);
+  }, [hydrated, activeWorkspaceId, workspaces, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, systemWidth]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -1185,6 +1213,7 @@ export default function HomePage() {
           onToggleSystem={() => updateActiveTab({ showSystem: !activeTab.showSystem })}
           onOpenSsh={() => setShowSshModal(true)}
           onOpenDocker={() => setShowDockerModal(true)}
+          onOpenSettings={() => setShowSettingsModal(true)}
           onAddTerminal={() => {
             updateActiveTab({ maximizedBlock: null });
             setActiveBlock('terminal');
@@ -1278,7 +1307,85 @@ export default function HomePage() {
           ))}
         </div>
         <span>ShellDeck</span>
+        <button
+          onClick={() => setShowWorkspaceModal(true)}
+          style={{
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            color: 'var(--accent)',
+            fontSize: 10.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+            padding: '1px 8px',
+            borderRadius: 4,
+          }}
+        >
+          Workspace: {workspaces.find((w) => w.id === activeWorkspaceId)?.name || 'home'}
+        </button>
       </footer>
+
+      <SettingsModal
+        open={showSettingsModal}
+        onClose={() => setShowSettingsModal(false)}
+        onImported={() => window.location.reload()}
+      />
+
+      <WorkspaceModal
+        open={showWorkspaceModal}
+        workspaces={workspaces.map((w) => ({ id: w.id, name: w.name, hasPassword: Boolean(w.password) }))}
+        activeId={activeWorkspaceId}
+        onClose={() => setShowWorkspaceModal(false)}
+        onCreate={(name, password) => {
+          const id = `ws-${Date.now()}`;
+          const freshState = {
+            tabs: [
+              {
+                id: 'tab-1',
+                title: 'Tab 1',
+                sshSession: null,
+                termTree: { type: 'leaf', id: `term-${Date.now()}` },
+                fileExplorers: [{ id: `files-${Date.now()}` }],
+                gitPanes: [],
+                showContext: false,
+                showRules: false,
+                showBrowser: false,
+                showProcesses: false,
+                showNetwork: false,
+                scriptsTermId: null,
+                showSystem: false,
+                preview: null,
+                maximizedBlock: null,
+              },
+            ],
+            activeTabId: 'tab-1',
+          };
+          setWorkspaces((prev) => [...prev, { id, name, password, state: freshState }]);
+          setActiveWorkspaceId(id);
+          setTabs(freshState.tabs as TabState[]);
+          setActiveTabId('tab-1');
+        }}
+        onSelect={(id, passwordAttempt) => {
+          const target = workspaces.find((w) => w.id === id);
+          if (!target) return false;
+          if (target.password && target.password !== passwordAttempt) return false;
+          setActiveWorkspaceId(id);
+          const st = target.state as { tabs?: TabState[]; activeTabId?: string };
+          if (Array.isArray(st?.tabs) && st.tabs.length > 0) {
+            setTabs(st.tabs);
+            if (st.activeTabId) setActiveTabId(st.activeTabId);
+          }
+          return true;
+        }}
+        onUpdatePassword={(id, oldPass, newPass) => {
+          const target = workspaces.find((w) => w.id === id);
+          if (!target) return false;
+          if (target.password && target.password !== oldPass) return false;
+          setWorkspaces((prev) =>
+            prev.map((w) => (w.id === id ? { ...w, password: newPass.trim() || undefined } : w))
+          );
+          return true;
+        }}
+      />
 
       {confirmDuplicateGit && (
         <div

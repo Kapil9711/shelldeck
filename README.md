@@ -1,46 +1,48 @@
 # ShellDeck
 
-A sleek, Wave-inspired terminal workspace powered by **Node.js** (`node-pty`, `ws`, `ssh2`) and a **static Next.js** UI (`xterm.js`).
+A sleek, Wave-inspired terminal workspace powered by **Node.js** (`node-pty`, `ws`, `ssh2`) and a **static Next.js** UI (`xterm.js`, Monaco Editor).
 
-## Features
-- **Local Terminal**: Full PTY shell (`zsh`/`bash`) via `node-pty` and `xterm.js`.
-- **File Explorer & Previewer**: Single-click directory navigation and instant preview for code, Markdown, JSON, and images.
-- **SSH Quick Connect (`.pem` & Password)**: Connect to remote servers or Docker containers with `.pem` private keys or passwords, plus remote SFTP file browsing.
-- **Localhost Security**: Binds strictly to `127.0.0.1` with a per-session random auth token.
+## Installation & Usage
 
-## Quick Start
-
+### Run with `npx` (no install)
 ```bash
-# Install dependencies & build static UI
-npm install
-npm run build:web
-
-# Run ShellDeck
-npm start
+npx shelldeck
 ```
 
-Or install globally / publish to npm:
+### Install globally
 ```bash
-npm link
+npm install -g shelldeck
 shelldeck
 ```
 
-## Project Structure
+Running `shelldeck` starts a local server on `127.0.0.1:4312` with a random session token and opens a standalone app window.
 
-```text
-shelldeck/
-├── bin/shelldeck.js          # CLI entry point
-├── server/
-│   ├── config/env.js         # Host, port, and session token
-│   ├── features/
-│   │   ├── terminal/         # Local PTY manager
-│   │   ├── files/            # Local & SFTP file listing/preview
-│   │   └── ssh/              # SSH + .pem connection manager
-│   └── index.js              # Express + WebSocket server
-├── web/                      # Static Next.js UI (output: 'export')
-│   └── src/
-│       ├── app/              # Layout, page, Wave-inspired theme
-│       ├── features/         # terminal, files, ssh UI components
-│       └── shared/           # TopBar & shared UI
-└── test/                     # Unit tests (node --test)
+## Features
+- **Split Terminals**: Recursive vertical/horizontal splits (`node-pty` + `xterm.js`) with scrollback replay and automatic `cwd` persistence.
+- **File Explorer & Monaco Editor**:
+  - Right-bar **Files** opens your home directory (`~`) with full navigation.
+  - Terminal-opened **Files** opens a VS Code–style expandable tree rooted at that terminal's folder.
+  - Click any file to edit in **Monaco Editor** (`shelldeck-dark` theme) with syntax highlighting and **Save** confirmation, or preview Markdown, HTML, Images, and PDFs.
+- **Git Panel**: View staged/working tree changes, VS Code–style diff modal, commit history checkout, local branch switch/rename/delete, and `.git/config` / `~/.gitconfig` shortcuts.
+- **SSH Quick Connect & Saved Profiles**: Connect with `.pem` keys or passwords, save profiles to `~/.shelldeck/profiles.json`, and browse/edit/run remote processes & ports over SSH.
+- **Docker Quick-Attach**: List running Docker containers and attach a shell in 1 click.
+- **Shared AI Context & Global Rules**: Share `~/.shelldeck/context.md` (`$SHELLDECK_CONTEXT_FILE`) and edit global rules (`~/.gemini/GEMINI.md` / `~/.codex/AGENTS.md`) locally or over SSH, plus compress & save terminal logs.
+- **Processes & Network**: Inspect running processes (threads, listening ports, command, environment) and scan local Wi-Fi/LAN devices.
+- **Command Palette (`Cmd + K`)**: Fast keyboard switcher for tabs, panels, SSH, and Docker.
+
+## Environment Variables
+- `PORT` — Server port (default: `4312`)
+- `SHELLDECK_TOKEN` — Custom auth token (default: random 48-char hex per session)
+
+## Local Development
+
+```bash
+# Install dependencies, build static UI, and link globally
+npm run setup
+
+# Rebuild UI and restart server
+npm run dev
+
+# Run unit tests
+npm test
 ```

@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, BookOpen, Box, Cpu, FolderTree, Globe, KeyRound, Sparkles, Terminal, Wifi } from 'lucide-react';
+import { Activity, BookOpen, Box, Cpu, FolderTree, Globe, KeyRound, Settings, Sparkles, Terminal, Wifi } from 'lucide-react';
 
 interface WidgetBarProps {
   showFiles: boolean;
@@ -19,6 +19,7 @@ interface WidgetBarProps {
   onToggleSystem: () => void;
   onOpenSsh: () => void;
   onOpenDocker: () => void;
+  onOpenSettings: () => void;
   onAddTerminal: () => void;
 }
 
@@ -39,6 +40,7 @@ export function WidgetBar({
   onToggleSystem,
   onOpenSsh,
   onOpenDocker,
+  onOpenSettings,
   onAddTerminal,
 }: WidgetBarProps) {
   const btnStyle = (active = false): React.CSSProperties => ({
@@ -96,6 +98,9 @@ export function WidgetBar({
       </button>
       <button onClick={onToggleSystem} title="Toggle System Monitor" style={btnStyle(showSystem)}>
         <Activity size={17} />
+      </button>
+      <button onClick={onOpenSettings} title="Settings (Export / Import State)" style={btnStyle(false)}>
+        <Settings size={17} />
       </button>
     </aside>
   );
