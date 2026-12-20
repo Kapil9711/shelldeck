@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Next.js build & static export
+web/.next/
+web/out/
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+
+# Environment & secrets
+.env
+.env.*
+*.pem
+*.key

@@ -1,0 +1,39 @@
+@import "@xterm/xterm/css/xterm.css";
+
+:root {
+  --bg-root: #0b0f14;
+  --bg-panel: #11161d;
+  --bg-elevated: #171e27;
+  --bg-hover: #1e2733;
+  --border: #232c38;
+  --text-primary: #e6edf3;
+  --text-muted: #8b949e;
+  --accent: #3fb950;
+  --accent-blue: #58a6ff;
+  --danger: #f85149;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100%;
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b3544;
+  border-radius: 3px;
+}

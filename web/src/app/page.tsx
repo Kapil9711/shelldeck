@@ -1,0 +1,1150 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Activity, BookOpen, Columns2, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal } from 'lucide-react';
+import { TopBar, WorkspaceTab } from '@/shared/TopBar';
+import { BlockFrame } from '@/shared/BlockFrame';
+import { WidgetBar } from '@/shared/WidgetBar';
+import { FileExplorer } from '@/features/files/FileExplorer';
+import { FilePreview, PreviewData } from '@/features/files/FilePreview';
+import { SshModal } from '@/features/ssh/SshModal';
+import { SystemWidget } from '@/features/system/SystemWidget';
+import { GitPanel } from '@/features/git/GitPanel';
+import { ContextPanel } from '@/features/context/ContextPanel';
+import { RulesPanel } from '@/features/context/RulesPanel';
+import { BrowserPanel } from '@/features/browser/BrowserPanel';
+import { ScriptsPanel } from '@/features/scripts/ScriptsPanel';
+
+const TerminalPane = dynamic(
+  () => import('@/features/terminal/TerminalPane').then((m) => m.TerminalPane),
+  { ssr: false }
+);
+
+interface FileExplorerPane {
+  id: string;
+  initialPath?: string;
+}
+
+type TermNode =
+  | { type: 'leaf'; id: string }
+  | { type: 'split'; direction: 'horizontal' | 'vertical'; children: [TermNode, TermNode] };
+
+function splitTermNode(node: TermNode, targetId: string, newId: string, direction: 'horizontal' | 'vertical'): TermNode {
+  if (node.type === 'leaf') {
+    if (node.id === targetId) {
+      return { type: 'split', direction, children: [node, { type: 'leaf', id: newId }] };
+    }
+    return node;
+  }
+  return {
+    ...node,
+    children: [
+      splitTermNode(node.children[0], targetId, newId, direction),
+      splitTermNode(node.children[1], targetId, newId, direction),
+    ],
+  };
+}
+
+function removeTermNode(node: TermNode, targetId: string): TermNode | null {
+  if (node.type === 'leaf') {
+    return node.id === targetId ? null : node;
+  }
+  const left = removeTermNode(node.children[0], targetId);
+  const right = removeTermNode(node.children[1], targetId);
+  if (!left) return right;
+  if (!right) return left;
+  return { ...node, children: [left, right] };
+}
+
+function countTermLeaves(node: TermNode): number {
+  if (node.type === 'leaf') return 1;
+  return countTermLeaves(node.children[0]) + countTermLeaves(node.children[1]);
+}
+
+function firstTermId(node: TermNode): string {
+  return node.type === 'leaf' ? node.id : firstTermId(node.children[0]);
+}
+
+interface TabState extends WorkspaceTab {
+  sshSession: { id: string; label: string } | null;
+  termTree: TermNode;
+  fileExplorers: FileExplorerPane[];
+  showGit: boolean;
+  showContext: boolean;
+  showRules: boolean;
+  showBrowser: boolean;
+  scriptsTermId: string | null;
+  showSystem: boolean;
+  preview: PreviewData | null;
+  maximizedBlock: string | null;
+}
+
+export default function HomePage() {
+  const [token, setToken] = useState('');
+  const [termCwds, setTermCwds] = useState<Record<string, string>>({});
+  const [termMeta, setTermMeta] = useState<Record<string, { isGit: boolean; hasPackageJson: boolean }>>({});
+  const [tabs, setTabs] = useState<TabState[]>([
+    {
+      id: 'tab-1',
+      title: 'Tab 1',
+      sshSession: null,
+      termTree: { type: 'leaf', id: 'term-1' },
+      fileExplorers: [{ id: 'files-1' }],
+      showGit: false,
+      showContext: false,
+      showRules: false,
+      showBrowser: false,
+      scriptsTermId: null,
+      showSystem: false,
+      preview: null,
+      maximizedBlock: null,
+    },
+  ]);
+  const [activeTabId, setActiveTabId] = useState('tab-1');
+  const [showSshModal, setShowSshModal] = useState(false);
+  const [activeBlock, setActiveBlock] = useState<'terminal' | 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'>('terminal');
+
+  const [filesWidth, setFilesWidth] = useState(270);
+  const [previewWidth, setPreviewWidth] = useState(360);
+  const [gitWidth, setGitWidth] = useState(280);
+  const [contextWidth, setContextWidth] = useState(300);
+  const [rulesWidth, setRulesWidth] = useState(320);
+  const [browserWidth, setBrowserWidth] = useState(420);
+  const [scriptsWidth, setScriptsWidth] = useState(280);
+  const [systemWidth, setSystemWidth] = useState(240);
+  const [hydrated, setHydrated] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [paneOrder, setPaneOrder] = useState<Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'>>([
+    'terminal',
+    'preview',
+    'files',
+    'git',
+    'context',
+    'rules',
+    'browser',
+    'scripts',
+    'system',
+  ]);
+  const dragPaneRef = useRef<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system' | null>(null);
+  const draggingRef = useRef<{ target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'; startX: number; startW: number; sign: 1 | -1 } | null>(null);
+
+  const movePane = (target: 'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system') => {
+    const src = dragPaneRef.current;
+    dragPaneRef.current = null;
+    if (!src || src === target) return;
+    setPaneOrder((prev) => {
+      const next = prev.filter((p) => p !== src);
+      const idx = next.indexOf(target);
+      next.splice(idx, 0, src);
+      return next;
+    });
+  };
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+
+  const updateActiveTab = (patch: Partial<TabState>) => {
+    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, ...patch } : t)));
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    setToken(params.get('token') || '');
+    try {
+      const saved = localStorage.getItem('shelldeck:workspace');
+      if (saved) {
+        const data = JSON.parse(saved);
+        if (Array.isArray(data.tabs) && data.tabs.length > 0) {
+          setTabs(
+            data.tabs.map((t: TabState & { terminalIds?: string[] }) => ({
+              ...t,
+              sshSession: null,
+              termTree: t.termTree || { type: 'leaf', id: t.terminalIds?.[0] || 'term-1' },
+            }))
+          );
+        }
+        if (data.activeTabId) setActiveTabId(data.activeTabId);
+        if (Array.isArray(data.paneOrder)) {
+          const defaults: Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system'> = [
+            'terminal',
+            'preview',
+            'files',
+            'git',
+            'context',
+            'rules',
+            'browser',
+            'scripts',
+            'system',
+          ];
+          const merged = [...data.paneOrder, ...defaults.filter((p) => !data.paneOrder.includes(p))];
+          setPaneOrder(merged);
+        }
+        if (typeof data.filesWidth === 'number') setFilesWidth(data.filesWidth);
+        if (typeof data.previewWidth === 'number') setPreviewWidth(data.previewWidth);
+        if (typeof data.gitWidth === 'number') setGitWidth(data.gitWidth);
+        if (typeof data.contextWidth === 'number') setContextWidth(data.contextWidth);
+        if (typeof data.systemWidth === 'number') setSystemWidth(data.systemWidth);
+      }
+    } catch {
+      // Ignore corrupt storage
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(
+        'shelldeck:workspace',
+        JSON.stringify({
+          tabs: tabs.map((t) => ({ ...t, sshSession: null })),
+          activeTabId,
+          paneOrder,
+          filesWidth,
+          previewWidth,
+          gitWidth,
+          contextWidth,
+          systemWidth,
+        })
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [hydrated, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, systemWidth]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingRef.current) return;
+      if (e.buttons === 0) {
+        draggingRef.current = null;
+        setIsDragging(false);
+        document.body.style.cursor = '';
+        return;
+      }
+      const { target, startX, startW, sign } = draggingRef.current;
+      const maxW = Math.max(140, window.innerWidth - 80);
+      const next = Math.max(140, Math.min(maxW, startW + (e.clientX - startX) * sign));
+      if (target === 'files') setFilesWidth(next);
+      else if (target === 'preview') setPreviewWidth(next);
+      else if (target === 'git') setGitWidth(next);
+      else if (target === 'context') setContextWidth(next);
+      else if (target === 'rules') setRulesWidth(next);
+      else if (target === 'browser') setBrowserWidth(next);
+      else if (target === 'scripts') setScriptsWidth(next);
+      else if (target === 'system') setSystemWidth(next);
+    };
+    const onUp = () => {
+      draggingRef.current = null;
+      setIsDragging(false);
+      document.body.style.cursor = '';
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, []);
+
+  const startResize = (target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'scripts' | 'system', e: React.MouseEvent, sign: 1 | -1) => {
+    e.preventDefault();
+    const widthMap = { files: filesWidth, preview: previewWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, scripts: scriptsWidth, system: systemWidth };
+    draggingRef.current = {
+      target,
+      startX: e.clientX,
+      startW: widthMap[target],
+      sign,
+    };
+    setIsDragging(true);
+    document.body.style.cursor = 'col-resize';
+  };
+
+  const handleNewTab = () => {
+    const num = tabs.length + 1;
+    const id = `tab-${Date.now()}`;
+    setTabs((prev) => [
+      ...prev,
+      {
+        id,
+        title: `Tab ${num}`,
+        sshSession: null,
+        termTree: { type: 'leaf', id: `term-${Date.now()}` },
+        fileExplorers: [],
+        showGit: false,
+        showContext: false,
+        showRules: false,
+        showBrowser: false,
+        scriptsTermId: null,
+        showSystem: false,
+        preview: null,
+        maximizedBlock: null,
+      },
+    ]);
+    setActiveTabId(id);
+    setActiveBlock('terminal');
+  };
+
+  const handleCloseTab = (id: string) => {
+    if (tabs.length <= 1) return;
+    const next = tabs.filter((t) => t.id !== id);
+    setTabs(next);
+    if (activeTabId === id) {
+      setActiveTabId(next[next.length - 1].id);
+    }
+  };
+
+  useEffect(() => {
+    if (!token || !activeTab) return;
+    const collectIds = (n: TermNode): string[] =>
+      n.type === 'leaf' ? [n.id] : [...collectIds(n.children[0]), ...collectIds(n.children[1])];
+
+    const refreshMeta = async () => {
+      if (activeTab.sshSession) return;
+      const ids = collectIds(activeTab.termTree);
+      const updates: Record<string, { isGit: boolean; hasPackageJson: boolean }> = {};
+      await Promise.all(
+        ids.map(async (id) => {
+          try {
+            const res = await fetch(
+              `/api/terminal/status?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(id)}`
+            );
+            if (res.ok) {
+              const d = await res.json();
+              updates[id] = { isGit: Boolean(d.isGit), hasPackageJson: Boolean(d.hasPackageJson) };
+            }
+          } catch {
+            // Ignore
+          }
+        })
+      );
+      setTermMeta((prev) => ({ ...prev, ...updates }));
+    };
+
+    refreshMeta();
+    const timer = setInterval(refreshMeta, 3000);
+    return () => clearInterval(timer);
+  }, [token, activeTab]);
+
+  const handleSplitTerminal = async (sourceTermId: string, direction: 'horizontal' | 'vertical') => {
+    const newId = `term-${Date.now()}`;
+    if (token && !activeTab.sshSession) {
+      try {
+        const res = await fetch(
+          `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(sourceTermId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data.cwd) {
+            setTermCwds((prev) => ({ ...prev, [newId]: data.cwd }));
+          }
+        }
+      } catch {
+        // Fallback
+      }
+    }
+    updateActiveTab({
+      termTree: splitTermNode(activeTab.termTree, sourceTermId, newId, direction),
+    });
+  };
+
+  const handleOpenFilesForTerminal = async (termId: string) => {
+    let initialPath: string | undefined;
+    if (token && !activeTab.sshSession) {
+      try {
+        const res = await fetch(
+          `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(termId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          initialPath = data.cwd;
+        }
+      } catch {
+        // Fallback to default
+      }
+    }
+    updateActiveTab({
+      fileExplorers: [...activeTab.fileExplorers, { id: `files-${Date.now()}`, initialPath }],
+      maximizedBlock: null,
+    });
+    setActiveBlock('files');
+  };
+
+  const handleSelectFile = async (filePath: string) => {
+    if (!token) return;
+    const params = new URLSearchParams({ token, path: filePath });
+    if (activeTab.sshSession) params.set('sshId', activeTab.sshSession.id);
+    const res = await fetch(`/api/files/preview?${params.toString()}`);
+    if (res.ok) {
+      updateActiveTab({ preview: await res.json() });
+      setActiveBlock('preview');
+    }
+  };
+
+  const handleOpenAiDoc = async (termId: string, filename: 'GEMINI.md' | 'AGENTS.md') => {
+    if (!token) return;
+    let cwd: string | undefined;
+    try {
+      const cwdRes = await fetch(
+        `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(termId)}`
+      );
+      if (cwdRes.ok) cwd = (await cwdRes.json()).cwd;
+    } catch {
+      // Fallback
+    }
+    const res = await fetch(`/api/files/ensure-ai-doc?token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cwd, filename }),
+    });
+    if (res.ok) {
+      updateActiveTab({ preview: await res.json(), maximizedBlock: null });
+      setActiveBlock('preview');
+    }
+  };
+
+  const resizerStyle: React.CSSProperties = {
+    width: 6,
+    cursor: 'col-resize',
+    background: 'transparent',
+    flexShrink: 0,
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-root)' }}>
+      {isDragging && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 9999, cursor: 'col-resize' }} />
+      )}
+      <TopBar
+        tabs={tabs}
+        activeTabId={activeTab.id}
+        connectionLabel={activeTab.sshSession ? activeTab.sshSession.label : 'local'}
+        isSsh={Boolean(activeTab.sshSession)}
+        showFiles={activeTab.fileExplorers.length > 0}
+        onSelectTab={setActiveTabId}
+        onNewTab={handleNewTab}
+        onRenameTab={(id, title) =>
+          setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)))
+        }
+        onCloseTab={handleCloseTab}
+        onToggleFiles={() =>
+          updateActiveTab({
+            fileExplorers:
+              activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
+          })
+        }
+        onOpenSsh={() => setShowSshModal(true)}
+        onResetLocal={() => updateActiveTab({ sshSession: null, preview: null })}
+      />
+
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
+        <main style={{ flex: 1, display: 'flex', padding: 8, gap: 4, overflow: 'hidden' }}>
+          {paneOrder.map((paneType) => {
+            if (paneType === 'terminal' && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'terminal')) {
+              const totalLeaves = countTermLeaves(activeTab.termTree);
+              const renderTermNode = (node: TermNode): React.ReactNode => {
+                if (node.type === 'split') {
+                  return (
+                    <div
+                      style={{
+                        flex: 1,
+                        minWidth: 100,
+                        minHeight: 80,
+                        height: '100%',
+                        display: 'flex',
+                        flexDirection: node.direction === 'vertical' ? 'column' : 'row',
+                        gap: 6,
+                      }}
+                    >
+                      {renderTermNode(node.children[0])}
+                      {renderTermNode(node.children[1])}
+                    </div>
+                  );
+                }
+                const termId = node.id;
+                return (
+                  <div key={termId} style={{ flex: 1, minWidth: 100, minHeight: 80, height: '100%' }}>
+                    <BlockFrame
+                      title="Terminal"
+                      badge={activeTab.sshSession ? activeTab.sshSession.label : 'local'}
+                      icon={<Terminal size={13} color="var(--accent)" />}
+                      active={activeBlock === 'terminal'}
+                      maximized={activeTab.maximizedBlock === 'terminal'}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'terminal';
+                      }}
+                      onHeaderDrop={() => movePane('terminal')}
+                      headerActions={
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                          <button
+                            onClick={() => handleSplitTerminal(termId, 'horizontal')}
+                            title="Split Right (Vertical Divider)"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              padding: 3,
+                              display: 'flex',
+                            }}
+                          >
+                            <Columns2 size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleSplitTerminal(termId, 'vertical')}
+                            title="Split Down (Horizontal Divider)"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              padding: 3,
+                              display: 'flex',
+                            }}
+                          >
+                            <Rows2 size={13} />
+                          </button>
+                          {termMeta[termId]?.hasPackageJson && (
+                            <button
+                              onClick={() => {
+                                updateActiveTab({ scriptsTermId: termId, maximizedBlock: null });
+                                setActiveBlock('scripts');
+                              }}
+                              title="Open package.json Scripts for this terminal"
+                              style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'var(--accent)',
+                                cursor: 'pointer',
+                                padding: 3,
+                                display: 'flex',
+                              }}
+                            >
+                              <Play size={13} />
+                            </button>
+                          )}
+                          {termMeta[termId]?.isGit && (
+                            <button
+                              onClick={() => {
+                                updateActiveTab({ showGit: true, maximizedBlock: null });
+                                setActiveBlock('git');
+                              }}
+                              title="Open Git panel"
+                              style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'var(--accent)',
+                                cursor: 'pointer',
+                                padding: 3,
+                                display: 'flex',
+                              }}
+                            >
+                              <GitBranch size={13} />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => {
+                              window.dispatchEvent(new CustomEvent(`shelldeck:export-log-${termId}`));
+                              updateActiveTab({ showContext: true });
+                            }}
+                            title="Compress & Save Terminal Log to AI Context"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--accent-blue)',
+                              cursor: 'pointer',
+                              padding: 3,
+                              display: 'flex',
+                            }}
+                          >
+                            <FileDown size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleOpenFilesForTerminal(termId)}
+                            title="Open new File Explorer in this terminal's folder"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              padding: 3,
+                              display: 'flex',
+                            }}
+                          >
+                            <FolderOpen size={13} />
+                          </button>
+                        </div>
+                      }
+                      onFocus={() => setActiveBlock('terminal')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: activeTab.maximizedBlock === 'terminal' ? null : 'terminal',
+                        })
+                      }
+                      onClose={
+                        totalLeaves > 1
+                          ? () => {
+                              const nextTree = removeTermNode(activeTab.termTree, termId);
+                              if (nextTree) updateActiveTab({ termTree: nextTree });
+                            }
+                          : undefined
+                      }
+                    >
+                      <TerminalPane
+                        key={`${termId}-${activeTab.sshSession?.id || 'local'}`}
+                        token={token}
+                        termId={termId}
+                        sshId={activeTab.sshSession?.id || null}
+                        initialCwd={termCwds[termId]}
+                      />
+                    </BlockFrame>
+                  </div>
+                );
+              };
+
+              return (
+                <div
+                  key="terminal-group"
+                  style={{
+                    flex: 1,
+                    minWidth: 100,
+                    height: '100%',
+                    display: 'flex',
+                  }}
+                >
+                  {renderTermNode(activeTab.termTree)}
+                </div>
+              );
+            }
+
+            if (paneType === 'preview' && activeTab.preview && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'preview')) {
+              const isMax = activeTab.maximizedBlock === 'preview';
+              const isLeft = paneOrder.indexOf('preview') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="preview-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('preview', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : previewWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title={activeTab.preview.name}
+                      icon={<FileText size={13} color="var(--accent-blue)" />}
+                      active={activeBlock === 'preview'}
+                      maximized={activeTab.maximizedBlock === 'preview'}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'preview';
+                      }}
+                      onHeaderDrop={() => movePane('preview')}
+                      onFocus={() => setActiveBlock('preview')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: activeTab.maximizedBlock === 'preview' ? null : 'preview',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          preview: null,
+                          maximizedBlock: activeTab.maximizedBlock === 'preview' ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <FilePreview
+                        preview={activeTab.preview}
+                        token={token}
+                        onClose={() => updateActiveTab({ preview: null })}
+                        onUpdated={(next) => updateActiveTab({ preview: next })}
+                      />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('preview', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'files') {
+              const isLeft = paneOrder.indexOf('files') < paneOrder.indexOf('terminal');
+              return activeTab.fileExplorers.map((pane) => {
+                if (activeTab.maximizedBlock && activeTab.maximizedBlock !== pane.id) return null;
+                const isMax = activeTab.maximizedBlock === pane.id;
+                return (
+                  <div
+                    key={pane.id}
+                    style={{
+                      display: 'flex',
+                      height: '100%',
+                      flexShrink: isMax ? 1 : 0,
+                      flex: isMax ? 1 : undefined,
+                      width: isMax ? '100%' : undefined,
+                    }}
+                  >
+                    {!isMax && !isLeft && (
+                      <div style={resizerStyle} onMouseDown={(e) => startResize('files', e, -1)} />
+                    )}
+                    <div
+                      style={{
+                        width: isMax ? '100%' : filesWidth,
+                        flex: isMax ? 1 : undefined,
+                        flexShrink: isMax ? 1 : 0,
+                        height: '100%',
+                      }}
+                    >
+                      <BlockFrame
+                        title="Files"
+                        badge={activeTab.sshSession ? 'sftp' : 'local'}
+                        icon={<FolderTree size={13} color="var(--accent-blue)" />}
+                        active={activeBlock === 'files'}
+                        maximized={activeTab.maximizedBlock === pane.id}
+                        draggableHeader
+                        onHeaderDragStart={() => {
+                          dragPaneRef.current = 'files';
+                        }}
+                        onHeaderDrop={() => movePane('files')}
+                        onFocus={() => setActiveBlock('files')}
+                        onToggleMaximize={() =>
+                          updateActiveTab({
+                            maximizedBlock: activeTab.maximizedBlock === pane.id ? null : pane.id,
+                          })
+                        }
+                        onClose={() =>
+                          updateActiveTab({
+                            fileExplorers: activeTab.fileExplorers.filter((f) => f.id !== pane.id),
+                            maximizedBlock: activeTab.maximizedBlock === pane.id ? null : activeTab.maximizedBlock,
+                          })
+                        }
+                      >
+                        <FileExplorer
+                          token={token}
+                          sshId={activeTab.sshSession?.id || null}
+                          initialPath={pane.initialPath}
+                          onSelectFile={handleSelectFile}
+                        />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('files', e, 1)} />
+                  )}
+                </div>
+                );
+              });
+            }
+
+            if (paneType === 'git' && activeTab.showGit && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'git')) {
+              const isMax = activeTab.maximizedBlock === 'git';
+              const isLeft = paneOrder.indexOf('git') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="git-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('git', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : gitWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title="Git"
+                      icon={<GitBranch size={13} color="var(--accent)" />}
+                      active={activeBlock === 'git'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'git';
+                      }}
+                      onHeaderDrop={() => movePane('git')}
+                      onFocus={() => setActiveBlock('git')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'git',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          showGit: false,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <GitPanel token={token} termId={firstTermId(activeTab.termTree)} />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('git', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'context' && activeTab.showContext && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'context')) {
+              const isMax = activeTab.maximizedBlock === 'context';
+              const isLeft = paneOrder.indexOf('context') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="context-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('context', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : contextWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title="AI Context"
+                      icon={<Sparkles size={13} color="var(--accent-blue)" />}
+                      active={activeBlock === 'context'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'context';
+                      }}
+                      onHeaderDrop={() => movePane('context')}
+                      onFocus={() => setActiveBlock('context')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'context',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          showContext: false,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <ContextPanel token={token} />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('context', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'rules' && activeTab.showRules && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'rules')) {
+              const isMax = activeTab.maximizedBlock === 'rules';
+              const isLeft = paneOrder.indexOf('rules') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="rules-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('rules', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : rulesWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title="Global AI Rules"
+                      icon={<BookOpen size={13} color="var(--accent)" />}
+                      active={activeBlock === 'rules'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'rules';
+                      }}
+                      onHeaderDrop={() => movePane('rules')}
+                      onFocus={() => setActiveBlock('rules')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'rules',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          showRules: false,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <RulesPanel token={token} />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('rules', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'browser' && activeTab.showBrowser && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'browser')) {
+              const isMax = activeTab.maximizedBlock === 'browser';
+              const isLeft = paneOrder.indexOf('browser') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="browser-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('browser', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : browserWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title="Browser"
+                      icon={<Globe size={13} color="var(--accent-blue)" />}
+                      active={activeBlock === 'browser'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'browser';
+                      }}
+                      onHeaderDrop={() => movePane('browser')}
+                      onFocus={() => setActiveBlock('browser')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'browser',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          showBrowser: false,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <BrowserPanel />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('browser', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'scripts' && activeTab.scriptsTermId && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'scripts')) {
+              const isMax = activeTab.maximizedBlock === 'scripts';
+              const isLeft = paneOrder.indexOf('scripts') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="scripts-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('scripts', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : scriptsWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title="Scripts"
+                      icon={<Play size={13} color="var(--accent)" />}
+                      active={activeBlock === 'scripts'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'scripts';
+                      }}
+                      onHeaderDrop={() => movePane('scripts')}
+                      onFocus={() => setActiveBlock('scripts')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'scripts',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          scriptsTermId: null,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <ScriptsPanel token={token} termId={activeTab.scriptsTermId} />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('scripts', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
+            if (paneType === 'system' && activeTab.showSystem && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'system')) {
+              return (
+                <div
+                  key="system-group"
+                  style={{
+                    width: activeTab.maximizedBlock === 'system' ? '100%' : 240,
+                    flexShrink: 0,
+                    height: '100%',
+                  }}
+                >
+                  <BlockFrame
+                    title="System"
+                    icon={<Activity size={13} color="var(--accent)" />}
+                    active={activeBlock === 'system'}
+                    maximized={activeTab.maximizedBlock === 'system'}
+                    draggableHeader
+                    onHeaderDragStart={() => {
+                      dragPaneRef.current = 'system';
+                    }}
+                    onHeaderDrop={() => movePane('system')}
+                    onFocus={() => setActiveBlock('system')}
+                    onToggleMaximize={() =>
+                      updateActiveTab({
+                        maximizedBlock: activeTab.maximizedBlock === 'system' ? null : 'system',
+                      })
+                    }
+                    onClose={() =>
+                      updateActiveTab({
+                        showSystem: false,
+                        maximizedBlock: activeTab.maximizedBlock === 'system' ? null : activeTab.maximizedBlock,
+                      })
+                    }
+                  >
+                    <SystemWidget token={token} />
+                  </BlockFrame>
+                </div>
+              );
+            }
+
+            return null;
+          })}
+        </main>
+
+        <WidgetBar
+          showFiles={activeTab.fileExplorers.length > 0}
+          showGit={activeTab.showGit}
+          showContext={activeTab.showContext}
+          showRules={activeTab.showRules}
+          showBrowser={activeTab.showBrowser}
+          showSystem={activeTab.showSystem}
+          onToggleFiles={() =>
+            updateActiveTab({
+              fileExplorers:
+                activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
+            })
+          }
+          onToggleGit={() => updateActiveTab({ showGit: !activeTab.showGit })}
+          onToggleContext={() => updateActiveTab({ showContext: !activeTab.showContext })}
+          onToggleRules={() => updateActiveTab({ showRules: !activeTab.showRules })}
+          onToggleBrowser={() => updateActiveTab({ showBrowser: !activeTab.showBrowser })}
+          onToggleSystem={() => updateActiveTab({ showSystem: !activeTab.showSystem })}
+          onOpenSsh={() => setShowSshModal(true)}
+          onAddTerminal={() => {
+            updateActiveTab({ maximizedBlock: null });
+            setActiveBlock('terminal');
+          }}
+        />
+      </div>
+
+      <SshModal
+        open={showSshModal}
+        token={token}
+        onClose={() => setShowSshModal(false)}
+        onConnected={(session) => updateActiveTab({ sshSession: session, preview: null })}
+      />
+
+      {activeTab.preview && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 18,
+            maxWidth: 800,
+            margin: '0 auto',
+            zIndex: 120,
+            background: 'var(--bg-panel)',
+            border: '1px solid var(--border)',
+            borderRadius: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+          }}
+        >
+          <BlockFrame
+            title={activeTab.preview.path}
+            icon={<FileText size={13} color="var(--accent-blue)" />}
+            active
+            onClose={() => updateActiveTab({ preview: null })}
+          >
+            <FilePreview
+              preview={activeTab.preview}
+              token={token}
+              onClose={() => updateActiveTab({ preview: null })}
+              onUpdated={(next) => updateActiveTab({ preview: next })}
+            />
+          </BlockFrame>
+        </div>
+      )}
+    </div>
+  );
+}

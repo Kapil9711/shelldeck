@@ -1,0 +1,84 @@
+'use strict';
+
+const { execFile } = require('child_process');
+const fs = require('fs/promises');
+const os = require('os');
+const path = require('path');
+
+function runGit(cwd, args) {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd: cwd || os.homedir() }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr?.trim() || err.message));
+      resolve(stdout);
+    });
+  });
+}
+
+async function getGitStatus(cwd) {
+  try {
+    await runGit(cwd, ['rev-parse', '--is-inside-work-tree']);
+  } catch {
+    return { isRepo: false, branch: '', staged: [], unstaged: [] };
+  }
+
+  const out = await runGit(cwd, ['status', '--porcelain=v1', '-b']);
+  const lines = out.split('\n').filter(Boolean);
+  let branch = '';
+  const staged = [];
+  const unstaged = [];
+
+  for (const line of lines) {
+    if (line.startsWith('## ')) {
+      branch = line.slice(3).split('...')[0].trim();
+      continue;
+    }
+    const x = line[0];
+    const y = line[1];
+    const filePath = line.slice(3).trim();
+    if (x !== ' ' && x !== '?') {
+      staged.push({ path: filePath, status: x });
+    }
+    if (y !== ' ' || x === '?') {
+      unstaged.push({ path: filePath, status: x === '?' ? 'U' : y });
+    }
+  }
+
+  return { isRepo: true, branch, staged, unstaged };
+}
+
+function stageFile(cwd, filePath) {
+  return runGit(cwd, ['add', '--', filePath]);
+}
+
+function unstageFile(cwd, filePath) {
+  return runGit(cwd, ['restore', '--staged', '--', filePath]);
+}
+
+function stageAll(cwd) {
+  return runGit(cwd, ['add', '-A']);
+}
+
+async function commitChanges(cwd, message) {
+  if (!message || !message.trim()) throw new Error('Commit message is required');
+  return runGit(cwd, ['commit', '-m', message.trim()]);
+}
+
+async function getGitFileDiff(cwd, filePath, staged = false) {
+  const args = staged ? ['diff', '--cached', '--', filePath] : ['diff', '--', filePath];
+  let diff = await runGit(cwd, args);
+  if (!diff.trim()) {
+    try {
+      const fullPath = path.join(cwd || os.homedir(), filePath);
+      const raw = await fs.readFile(fullPath, 'utf8');
+      diff = raw
+        .split('\n')
+        .map((line) => `+${line}`)
+        .join('\n');
+    } catch {
+      diff = '(Binary or empty file)';
+    }
+  }
+  return { filePath, staged, diff };
+}
+
+module.exports = { getGitStatus, stageFile, unstageFile, stageAll, commitChanges, getGitFileDiff };
