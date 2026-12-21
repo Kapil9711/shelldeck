@@ -1,6 +1,6 @@
 {
   "name": "shelldeck",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "Slick Wave-inspired terminal, file explorer, previewer, and SSH (.pem) workspace powered by Node.js and static Next.js.",
   "main": "server/index.js",
   "bin": {
