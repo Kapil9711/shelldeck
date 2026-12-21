@@ -599,6 +599,17 @@ export default function HomePage() {
           setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)))
         }
         onCloseTab={handleCloseTab}
+        onReorderTabs={(fromId, toId) =>
+          setTabs((prev) => {
+            const fromIdx = prev.findIndex((t) => t.id === fromId);
+            const toIdx = prev.findIndex((t) => t.id === toId);
+            if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev;
+            const next = [...prev];
+            const [moved] = next.splice(fromIdx, 1);
+            next.splice(toIdx, 0, moved);
+            return next;
+          })
+        }
         onToggleFiles={toggleFiles}
         onOpenSsh={() => setShowSshModal(true)}
         onResetLocal={() => updateActiveTab({ sshSession: null, preview: null })}

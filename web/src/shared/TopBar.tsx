@@ -20,6 +20,7 @@ interface TopBarProps {
   onNewTab: () => void;
   onRenameTab: (id: string, title: string) => void;
   onCloseTab: (id: string) => void;
+  onReorderTabs?: (fromId: string, toId: string) => void;
   onToggleFiles: () => void;
   onOpenSsh: () => void;
   onResetLocal: () => void;
@@ -36,6 +37,7 @@ export function TopBar({
   onNewTab,
   onRenameTab,
   onCloseTab,
+  onReorderTabs,
   onToggleFiles,
   onOpenSsh,
   onResetLocal,
@@ -73,6 +75,22 @@ export function TopBar({
             return (
               <div
                 key={tab.id}
+                draggable={editingId !== tab.id}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('text/plain', tab.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const fromId = e.dataTransfer.getData('text/plain');
+                  if (fromId && fromId !== tab.id) {
+                    onReorderTabs?.(fromId, tab.id);
+                  }
+                }}
                 onClick={() => onSelectTab(tab.id)}
                 onDoubleClick={() => {
                   setEditingId(tab.id);

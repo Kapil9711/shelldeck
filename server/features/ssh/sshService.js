@@ -118,7 +118,11 @@ function attachSshShell(sessionId, ws, cwd) {
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw.toString());
-        if (msg.type === 'data' && typeof msg.data === 'string') {
+        if (msg.type === 'ping') {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'pong' }));
+          }
+        } else if (msg.type === 'data' && typeof msg.data === 'string') {
           stream.write(msg.data);
         } else if (msg.type === 'resize' && msg.cols && msg.rows) {
           stream.setWindow(msg.rows, msg.cols, 0, 0);
