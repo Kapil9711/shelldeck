@@ -112,9 +112,9 @@ function FileContextMenu({ label, x, y, onClose, children, withinDialog = false 
   return withinDialog ? panel : createPortal(panel, document.body);
 }
 
-/** Renders the selected item's clipboard and rename actions at the context-menu position. */
-export function FileActionsMenu({ entry, root, x, y, onRename, onClose, onError }: {
-  entry: FileEntry; root: string; x: number; y: number;
+/** Renders the selected item's clipboard, reveal, and rename actions at the context-menu position. */
+export function FileActionsMenu({ entry, root, token, sshId, x, y, onRename, onClose, onError }: {
+  entry: FileEntry; root: string; token: string; sshId?: string | null; x: number; y: number;
   onRename: () => void; onClose: () => void; onError: (message: string) => void;
 }) {
   const copy = async (value: string) => {
@@ -125,12 +125,29 @@ export function FileActionsMenu({ entry, root, x, y, onRename, onClose, onError 
       onError('Could not copy to the clipboard.');
     }
   };
+  const reveal = async () => {
+    onClose();
+    try {
+      const res = await fetch(`/api/files/reveal?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: entry.path, sshId: sshId || undefined }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'Could not reveal in Finder.');
+      }
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not reveal in Finder.');
+    }
+  };
   const kind = entry.isDirectory ? 'folder' : 'file';
   return (
     <FileContextMenu label={`Actions for ${entry.name}`} x={x} y={y} onClose={onClose}>
       <button role="menuitem" onClick={() => void copy(quotedName(entry.name))}>Copy {kind} name in quotes</button>
       <button role="menuitem" onClick={() => void copy(entry.path)}>Copy absolute path</button>
       <button role="menuitem" onClick={() => void copy(relativeFilePath(entry.path, root))}>Copy relative path</button>
+      {!sshId && <button role="menuitem" onClick={() => void reveal()}>Reveal in Finder</button>}
       <button role="menuitem" onClick={onRename}>Rename…</button>
     </FileContextMenu>
   );
@@ -199,6 +216,34 @@ function useFileSearch(token: string, root: string, sshId: string | null, showHi
   return term && result?.term === term ? result : undefined;
 }
 
+const RECENT_FILES_LIMIT = 10;
+
+function recentFilesKey(root: string, sshId: string | null) {
+  return `shelldeck:recentFiles:${sshId || 'local'}:${root}`;
+}
+
+function loadRecentFiles(root: string, sshId: string | null): SearchFile[] {
+  try {
+    const raw = localStorage.getItem(recentFilesKey(root, sshId));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is SearchFile => Boolean(item && typeof item.name === 'string' && typeof item.path === 'string'))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentFile(root: string, sshId: string | null, file: SearchFile): SearchFile[] {
+  const next = [file, ...loadRecentFiles(root, sshId).filter((item) => item.path !== file.path)].slice(0, RECENT_FILES_LIMIT);
+  try {
+    localStorage.setItem(recentFilesKey(root, sshId), JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+  return next;
+}
+
 /** Searches the active root and opens a selected result with the supplied preview handler. */
 export function FindFileDialog({ token, root, sshId, showHidden, onClose, onOpen }: {
   token: string; root: string; sshId: string | null; showHidden: boolean;
@@ -209,6 +254,7 @@ export function FindFileDialog({ token, root, sshId, showHidden, onClose, onOpen
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [recentFiles, setRecentFiles] = useState<SearchFile[]>(() => loadRecentFiles(root, sshId));
   const [menu, setMenu] = useState<{ file: SearchFile; x: number; y: number } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const closeMenu = useCallback(() => {
@@ -217,7 +263,8 @@ export function FindFileDialog({ token, root, sshId, showHidden, onClose, onOpen
   }, []);
   const resultsId = useId();
   const result = useFileSearch(token, root, sshId, showHidden, query);
-  const files = result?.files ?? [];
+  const showingRecent = !query.trim();
+  const files = showingRecent ? recentFiles : (result?.files ?? []);
   const selectedId = files[selected] ? `${resultsId}-${selected}` : undefined;
 
   useEffect(() => {
@@ -230,6 +277,7 @@ export function FindFileDialog({ token, root, sshId, showHidden, onClose, onOpen
     setOpenError('');
     try {
       await onOpen(file.path);
+      setRecentFiles(saveRecentFile(root, sshId, file));
       onClose();
     } catch (err) {
       setOpenError(err instanceof Error ? err.message : 'Could not open the file.');

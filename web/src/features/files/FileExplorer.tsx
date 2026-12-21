@@ -420,6 +420,8 @@ export function FileExplorer({
       {menu && <FileActionsMenu
         {...menu}
         root={currentPath}
+        token={token}
+        sshId={sshId}
         onClose={() => { dismissMenu(); menu.anchor.focus(); }}
         onRename={() => { setRenameEntry(menu.entry); dismissMenu(); }}
         onError={setError}

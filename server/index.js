@@ -280,6 +280,21 @@ async function startServer() {
     }
   });
 
+  app.post('/api/files/reveal', (req, res) => {
+    const { path: filePath, sshId } = req.body || {};
+    if (sshId) return res.status(400).json({ error: 'Reveal in Finder is only available for local files.' });
+    if (typeof filePath !== 'string' || !filePath.trim()) {
+      return res.status(400).json({ error: 'Missing path.' });
+    }
+    const target = path.resolve(filePath);
+    const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+    const args = process.platform === 'darwin' ? ['-R', target] : process.platform === 'win32' ? [`/select,${target}`] : [path.dirname(target)];
+    execFile(cmd, args, (err) => {
+      if (err) return res.status(400).json({ error: err.message || 'Could not reveal file.' });
+      res.json({ ok: true });
+    });
+  });
+
   app.get('/api/files/raw', (req, res) => {
     const { path: filePath } = req.query;
     if (!filePath) return res.status(400).json({ error: 'Missing path' });

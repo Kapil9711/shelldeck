@@ -20,6 +20,7 @@ interface SshModalProps {
 }
 
 export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
+  const [sshCommand, setSshCommand] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('22');
   const [username, setUsername] = useState('ubuntu');
@@ -57,6 +58,23 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
       setError(err instanceof Error ? err.message : 'Connection failed');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const applySshCommand = (raw: string) => {
+    setSshCommand(raw);
+    const pemMatch = raw.match(/(?:^|\s)-i\s+(?:"([^"]+)"|'([^']+)'|(\S+))/);
+    if (pemMatch) {
+      setPemPath(pemMatch[1] || pemMatch[2] || pemMatch[3] || '');
+    }
+    const portMatch = raw.match(/(?:^|\s)-p\s+(\d+)/);
+    if (portMatch) {
+      setPort(portMatch[1]);
+    }
+    const targetMatch = raw.match(/(?:^|\s)([^\s@]+)@([^\s]+)/);
+    if (targetMatch) {
+      setUsername(targetMatch[1]);
+      setHost(targetMatch[2]);
     }
   };
 
@@ -118,6 +136,13 @@ export function SshModal({ open, token, onClose, onConnected }: SshModalProps) {
             <X size={16} />
           </button>
         </div>
+
+        <input
+          placeholder='Paste ssh command (e.g. ssh -i "key.pem" ubuntu@host)'
+          value={sshCommand}
+          onChange={(e) => applySshCommand(e.target.value)}
+          style={inputStyle}
+        />
 
         {profiles.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

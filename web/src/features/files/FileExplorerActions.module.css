@@ -69,7 +69,7 @@
   margin: 0 auto;
 }
 
-.quickOpen::backdrop { background: #05080c38; backdrop-filter: none; }
+.quickOpen::backdrop { background: #05080c80; backdrop-filter: blur(8px); }
 .quickOpen .surface { display: flex; flex-direction: column; max-height: inherit; padding: 7px; }
 
 .screenReaderTitle {
