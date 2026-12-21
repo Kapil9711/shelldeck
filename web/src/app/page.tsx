@@ -105,6 +105,7 @@ interface TabState extends WorkspaceTab {
   scriptsTermId: string | null;
   showSystem: boolean;
   preview: PreviewData | null;
+  openPreviews?: PreviewData[];
   maximizedBlock: string | null;
 }
 
@@ -552,15 +553,48 @@ export default function HomePage() {
 
   const openFilePreview = async (filePath: string, sudo = false) => {
     if (!token) return;
-    const params = new URLSearchParams({ token, path: filePath });
-    if (activeTab.sshSession) {
-      params.set('sshId', activeTab.sshSession.id);
-      if (sudo) params.set('sudo', 'true');
+    const candidates = [filePath];
+    if (!/\.[a-zA-Z0-9]+$/.test(filePath)) {
+      candidates.push(
+        `${filePath}.ts`,
+        `${filePath}.tsx`,
+        `${filePath}.js`,
+        `${filePath}.jsx`,
+        `${filePath}.mjs`,
+        `${filePath}/index.ts`,
+        `${filePath}/index.tsx`,
+        `${filePath}/index.js`
+      );
     }
-    const res = await fetch(`/api/files/preview?${params.toString()}`);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Could not open the file.');
-    updateActiveTab({ preview: data });
+    let data: PreviewData | null = null;
+    let lastError = 'Could not open the file.';
+    for (const candidate of candidates) {
+      const params = new URLSearchParams({ token, path: candidate });
+      if (activeTab.sshSession) {
+        params.set('sshId', activeTab.sshSession.id);
+        if (sudo) params.set('sudo', 'true');
+      }
+      const res = await fetch(`/api/files/preview?${params.toString()}`);
+      const json = await res.json();
+      if (res.ok) {
+        data = json;
+        break;
+      }
+      lastError = json.error || lastError;
+      if (candidate === filePath && res.status === 403) break;
+    }
+    if (!data) throw new Error(lastError);
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.id !== activeTab.id) return t;
+        const existing = t.openPreviews || (t.preview ? [t.preview] : []);
+        const exists = existing.some((p) => p.path === data!.path);
+        const nextOpen = exists
+          ? existing.map((p) => (p.path === data!.path ? data! : p))
+          : [...existing, data!];
+        return { ...t, preview: data, openPreviews: nextOpen };
+      })
+    );
     setActiveBlock('preview');
   };
 
@@ -1797,13 +1831,102 @@ export default function HomePage() {
               active
               onClose={() => updateActiveTab({ preview: null })}
             >
-              <FilePreview
-                preview={activeTab.preview}
-                token={token}
-                sshId={activeTab.sshSession?.id || null}
-                onClose={() => updateActiveTab({ preview: null })}
-                onUpdated={(next) => updateActiveTab({ preview: next })}
-              />
+              <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', overflow: 'hidden' }}>
+                {(() => {
+                  const openList = activeTab.openPreviews?.length ? activeTab.openPreviews : [activeTab.preview];
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 2,
+                        padding: '4px 6px 0 6px',
+                        background: 'var(--bg-panel)',
+                        borderBottom: '1px solid var(--border)',
+                        overflowX: 'auto',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {openList.map((file) => {
+                        const isActive = file.path === activeTab.preview?.path;
+                        return (
+                          <div
+                            key={file.path}
+                            onClick={() => updateActiveTab({ preview: file })}
+                            title={file.path}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              padding: '5px 10px',
+                              fontSize: 12,
+                              borderRadius: '6px 6px 0 0',
+                              cursor: 'pointer',
+                              whiteSpace: 'nowrap',
+                              background: isActive ? 'var(--bg-root)' : 'transparent',
+                              color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
+                              border: isActive ? '1px solid var(--border)' : '1px solid transparent',
+                              borderBottom: 'none',
+                            }}
+                          >
+                            <span>{file.name}</span>
+                            <button
+                              type="button"
+                              aria-label={`Close ${file.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const nextOpen = openList.filter((p) => p.path !== file.path);
+                                const nextActive =
+                                  activeTab.preview?.path === file.path
+                                    ? nextOpen[nextOpen.length - 1] || null
+                                    : activeTab.preview;
+                                updateActiveTab({ openPreviews: nextOpen, preview: nextActive });
+                              }}
+                              style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                fontSize: 13,
+                                lineHeight: 1,
+                                padding: 0,
+                              }}
+                            >
+                              ×
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+                <div style={{ flex: 1, overflow: 'hidden' }}>
+                  <FilePreview
+                    preview={activeTab.preview}
+                    token={token}
+                    sshId={activeTab.sshSession?.id || null}
+                    onClose={() => updateActiveTab({ preview: null })}
+                    onOpenFile={(filePath) => {
+                      void openFilePreview(filePath).catch(() => {});
+                    }}
+                    onUpdated={(next) =>
+                      setTabs((prev) =>
+                        prev.map((t) =>
+                          t.id === activeTab.id
+                            ? {
+                                ...t,
+                                preview: next,
+                                openPreviews: (t.openPreviews || []).map((p) =>
+                                  p.path === next.path ? next : p
+                                ),
+                              }
+                            : t
+                        )
+                      )
+                    }
+                  />
+                </div>
+              </div>
             </BlockFrame>
           </div>
         </div>

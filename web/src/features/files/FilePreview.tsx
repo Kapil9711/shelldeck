@@ -63,6 +63,34 @@ interface FilePreviewProps {
   sshId?: string | null;
   onClose: () => void;
   onUpdated?: (next: PreviewData) => void;
+  onOpenFile?: (filePath: string) => void;
+}
+
+function resolveRelativePath(baseFilePath: string, specifier: string): string {
+  const parts = baseFilePath.split('/');
+  parts.pop(); // remove filename
+  for (const seg of specifier.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join('/') || '/';
+}
+
+function findImportSpecifierForWord(source: string, word: string, lineText: string): string | null {
+  // 1. Direct quoted relative path on the clicked line
+  const directMatch = lineText.match(/['"](\.\.?\/[^'"]+)['"]/);
+  if (directMatch) return directMatch[1];
+  if (!word) return null;
+  // 2. Match ES import or CommonJS require binding the clicked identifier
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const importRegex = new RegExp(`import\\s+[^;\\n]*\\b${escaped}\\b[^;\\n]*from\\s+['"](\\.\\.?\\/[^'"]+)['"]`);
+  const impMatch = source.match(importRegex);
+  if (impMatch) return impMatch[1];
+  const reqRegex = new RegExp(`\\b${escaped}\\b[^=\\n]*=\\s*require\\(['"](\\.\\.?\\/[^'"]+)['"]\\)`);
+  const reqMatch = source.match(reqRegex);
+  if (reqMatch) return reqMatch[1];
+  return null;
 }
 
 function highlightLine(line: string, ext?: string): string {
@@ -118,7 +146,7 @@ function renderMarkdownHtml(md: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function FilePreview({ preview, token, sshId, onUpdated }: FilePreviewProps) {
+export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
   const [draft, setDraft] = useState('');
   const [saving, setSaving] = useState(false);
@@ -338,6 +366,22 @@ export function FilePreview({ preview, token, sshId, onUpdated }: FilePreviewPro
             language={getMonacoLanguage(preview.ext, preview.name)}
             value={draft}
             onChange={(val) => setDraft(val ?? '')}
+            onMount={(editor) => {
+              editor.onMouseDown((e) => {
+                if ((!e.event.metaKey && !e.event.ctrlKey) || !onOpenFile || !e.target.position) return;
+                const model = editor.getModel();
+                if (!model) return;
+                const pos = e.target.position;
+                const lineText = model.getLineContent(pos.lineNumber);
+                const word = model.getWordAtPosition(pos)?.word || '';
+                const specifier = findImportSpecifierForWord(model.getValue(), word, lineText);
+                if (specifier) {
+                  e.event.preventDefault();
+                  e.event.stopPropagation();
+                  onOpenFile(resolveRelativePath(preview.path, specifier));
+                }
+              });
+            }}
             options={{
               minimap: { enabled: false },
               fontSize: 13,
