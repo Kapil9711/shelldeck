@@ -101,13 +101,14 @@ export function TopBar({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 6,
-                  padding: '2px 8px',
-                  borderRadius: 5,
+                  padding: '3px 10px',
+                  borderRadius: 6,
                   fontSize: 11.5,
+                  fontWeight: active ? 600 : 500,
                   cursor: 'pointer',
                   flexShrink: 0,
-                  background: active ? 'var(--bg-elevated)' : 'transparent',
-                  border: `1px solid ${active ? 'var(--border)' : 'transparent'}`,
+                  background: active ? 'rgba(88, 166, 255, 0.16)' : 'var(--bg-elevated)',
+                  border: `1px solid ${active ? 'var(--accent-blue)' : 'var(--border)'}`,
                   color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >

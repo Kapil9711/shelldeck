@@ -80,14 +80,56 @@ async function connectSsh(opts) {
 
 /**
  * Attaches an interactive SSH shell stream to a WebSocket.
+ * Reuses an existing shell stream for the same termId so splitting/remounting preserves state.
  * @param {string} sessionId
  * @param {import('ws').WebSocket} ws
+ * @param {string} [cwd]
+ * @param {string} [termId]
+ * @param {boolean} [skipHistory]
  */
-function attachSshShell(sessionId, ws, cwd) {
+function attachSshShell(sessionId, ws, cwd, termId, skipHistory = false) {
   const session = sshSessions.get(sessionId);
   if (!session) {
     ws.send(JSON.stringify({ type: 'data', data: '\r\n[ShellDeck] SSH session not found.\r\n' }));
     ws.close();
+    return;
+  }
+
+  if (!session.shells) session.shells = new Map();
+
+  const wireClient = (shellEntry) => {
+    shellEntry.clients.add(ws);
+    if (!skipHistory && shellEntry.history && ws.readyState === ws.OPEN) {
+      ws.send(JSON.stringify({ type: 'data', data: shellEntry.history }));
+    }
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString());
+        if (msg.type === 'ping') {
+          if (ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'pong' }));
+          }
+        } else if (msg.type === 'data' && typeof msg.data === 'string') {
+          shellEntry.stream.write(msg.data);
+        } else if (msg.type === 'resize' && msg.cols && msg.rows) {
+          shellEntry.stream.setWindow(msg.rows, msg.cols, 0, 0);
+        }
+      } catch {
+        // Ignore malformed frames
+      }
+    });
+
+    ws.on('close', () => {
+      shellEntry.clients.delete(ws);
+      if (!termId && shellEntry.clients.size === 0) {
+        shellEntry.stream.end();
+      }
+    });
+  };
+
+  if (termId && session.shells.has(termId)) {
+    wireClient(session.shells.get(termId));
     return;
   }
 
@@ -98,43 +140,35 @@ function attachSshShell(sessionId, ws, cwd) {
       return;
     }
 
+    const shellEntry = { stream, history: '', clients: new Set() };
+    if (termId) session.shells.set(termId, shellEntry);
+
     if (cwd) {
       stream.write(`cd "${String(cwd).replace(/"/g, '\\"')}" && clear\n`);
     }
 
     stream.on('data', (chunk) => {
-      if (ws.readyState === ws.OPEN) {
-        ws.send(JSON.stringify({ type: 'data', data: chunk.toString('utf8') }));
+      const text = chunk.toString('utf8');
+      shellEntry.history = (shellEntry.history + text).slice(-65536);
+      for (const client of shellEntry.clients) {
+        if (client.readyState === client.OPEN) {
+          client.send(JSON.stringify({ type: 'data', data: text }));
+        }
       }
     });
 
     stream.on('close', () => {
-      if (ws.readyState === ws.OPEN) {
-        ws.send(JSON.stringify({ type: 'exit', exitCode: 0 }));
-        ws.close();
-      }
-    });
-
-    ws.on('message', (raw) => {
-      try {
-        const msg = JSON.parse(raw.toString());
-        if (msg.type === 'ping') {
-          if (ws.readyState === ws.OPEN) {
-            ws.send(JSON.stringify({ type: 'pong' }));
-          }
-        } else if (msg.type === 'data' && typeof msg.data === 'string') {
-          stream.write(msg.data);
-        } else if (msg.type === 'resize' && msg.cols && msg.rows) {
-          stream.setWindow(msg.rows, msg.cols, 0, 0);
+      if (termId) session.shells.delete(termId);
+      for (const client of shellEntry.clients) {
+        if (client.readyState === client.OPEN) {
+          client.send(JSON.stringify({ type: 'exit', exitCode: 0 }));
+          client.close();
         }
-      } catch {
-        // Ignore malformed frames
       }
+      shellEntry.clients.clear();
     });
 
-    ws.on('close', () => {
-      stream.end();
-    });
+    wireClient(shellEntry);
   });
 }
 

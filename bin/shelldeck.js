@@ -5,9 +5,11 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const { getConfig } = require('../server/config/env');
 const { startServer } = require('../server');
+
+const PID_FILE = path.join(os.tmpdir(), 'shelldeck.pid');
 
 function getRunningUrl(host, port) {
   try {
@@ -87,19 +89,64 @@ function openStandaloneWindow(url) {
   return import('open').then(({ default: open }) => open(url));
 }
 
+function stopDaemon() {
+  try {
+    const pid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+    if (pid > 0) {
+      process.kill(pid, 'SIGTERM');
+    }
+  } catch {
+    // Not running or no PID file
+  }
+  try {
+    fs.unlinkSync(PID_FILE);
+  } catch {
+    // Ignore
+  }
+}
+
+function spawnDaemon() {
+  const child = spawn(process.execPath, [__filename, '--daemon'], {
+    detached: true,
+    stdio: 'ignore',
+  });
+  child.unref();
+}
+
 (async () => {
   try {
+    const arg = process.argv[2];
     const { host, port } = getConfig();
-    if (await isAlreadyRunning(host, port)) {
-      const url = getRunningUrl(host, port);
-      console.log(`\n  ShellDeck is already running at http://${host}:${port}/ — opening/updating window.\n`);
+
+    if (arg === '--daemon') {
+      fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
+      const { url } = await startServer();
       await openStandaloneWindow(url);
       return;
     }
 
-    const { url } = await startServer();
-    console.log(`\n  ShellDeck is running at: ${url}\n`);
-    await openStandaloneWindow(url);
+    if (arg === 'stop') {
+      stopDaemon();
+      return;
+    }
+
+    if (arg === 'restart') {
+      stopDaemon();
+      for (let i = 0; i < 20; i++) {
+        if (!(await isAlreadyRunning(host, port))) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      spawnDaemon();
+      return;
+    }
+
+    if (await isAlreadyRunning(host, port)) {
+      const url = getRunningUrl(host, port);
+      await openStandaloneWindow(url);
+      return;
+    }
+
+    spawnDaemon();
   } catch (err) {
     console.error('Failed to start ShellDeck:', err);
     process.exit(1);

@@ -287,17 +287,27 @@ async function startServer() {
     }
   });
 
-  app.post('/api/files/reveal', (req, res) => {
+  app.post('/api/files/reveal', async (req, res) => {
     const { path: filePath, sshId } = req.body || {};
     if (sshId) return res.status(400).json({ error: 'Reveal in Finder is only available for local files.' });
     if (typeof filePath !== 'string' || !filePath.trim()) {
       return res.status(400).json({ error: 'Missing path.' });
     }
     const target = path.resolve(filePath);
+    let isDir = false;
+    try {
+      isDir = (await fs.promises.stat(target)).isDirectory();
+    } catch {
+      return res.status(400).json({ error: 'Path does not exist.' });
+    }
     const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
-    const args = process.platform === 'darwin' ? ['-R', target] : process.platform === 'win32' ? [`/select,${target}`] : [path.dirname(target)];
+    const args = process.platform === 'darwin'
+      ? (isDir ? [target] : ['-R', target])
+      : process.platform === 'win32'
+        ? (isDir ? [target] : [`/select,${target}`])
+        : [isDir ? target : path.dirname(target)];
     execFile(cmd, args, (err) => {
-      if (err) return res.status(400).json({ error: err.message || 'Could not reveal file.' });
+      if (err) return res.status(400).json({ error: err.message || 'Could not reveal in Finder.' });
       res.json({ ok: true });
     });
   });
@@ -725,7 +735,7 @@ async function startServer() {
       const cwd = url.searchParams.get('cwd');
       const skipHistory = url.searchParams.get('reconnect') === '1';
       if (sshId) {
-        attachSshShell(sshId, ws, cwd || undefined);
+        attachSshShell(sshId, ws, cwd || undefined, termId || undefined, skipHistory);
       } else if (dockerId) {
         const pty = require('node-pty');
         const proc = pty.spawn('docker', ['exec', '-it', dockerId, '/bin/sh', '-c', 'command -v bash >/dev/null && exec bash || exec sh'], {
