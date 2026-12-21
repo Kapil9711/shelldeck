@@ -688,6 +688,7 @@ async function startServer() {
       const dockerId = url.searchParams.get('dockerId');
       const termId = url.searchParams.get('termId');
       const cwd = url.searchParams.get('cwd');
+      const skipHistory = url.searchParams.get('reconnect') === '1';
       if (sshId) {
         attachSshShell(sshId, ws, cwd || undefined);
       } else if (dockerId) {
@@ -709,7 +710,7 @@ async function startServer() {
         });
         ws.on('close', () => proc.kill());
       } else {
-        attachLocalPty(ws, termId || undefined, cwd || undefined);
+        attachLocalPty(ws, termId || undefined, cwd || undefined, { skipHistory });
       }
     });
   });

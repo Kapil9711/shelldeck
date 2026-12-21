@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { RotateCw } from 'lucide-react';
 
 export function BrowserPanel() {
-  const [inputUrl, setInputUrl] = useState('http://localhost:3000');
-  const [activeUrl, setActiveUrl] = useState('http://localhost:3000');
+  const [inputUrl, setInputUrl] = useState('');
+  const [activeUrl, setActiveUrl] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
 
   const handleGo = (e: React.FormEvent) => {
@@ -77,12 +77,27 @@ export function BrowserPanel() {
           <RotateCw size={12} />
         </button>
       </form>
-      <iframe
-        key={reloadKey}
-        src={activeUrl}
-        title="Web Browser"
-        style={{ flex: 1, width: '100%', height: '100%', border: 'none', background: '#ffffff' }}
-      />
+      {activeUrl ? (
+        <iframe
+          key={reloadKey}
+          src={activeUrl}
+          title="Web Browser"
+          style={{ flex: 1, width: '100%', height: '100%', border: 'none', background: '#ffffff' }}
+        />
+      ) : (
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--text-secondary)',
+            fontSize: 13,
+          }}
+        >
+          Enter a URL above to open it in the browser.
+        </div>
+      )}
     </div>
   );
 }

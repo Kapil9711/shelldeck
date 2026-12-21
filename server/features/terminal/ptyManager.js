@@ -9,6 +9,18 @@ const { getDefaultContextPath } = require('../context/contextService');
 
 const ptySessions = new Map();
 const CWD_STORE_PATH = path.join(os.homedir(), '.shelldeck', 'term-cwds.json');
+// Keep disconnected PTYs alive for 30 minutes so laptop sleep/lock doesn't kill running shells.
+const PTY_GRACE_MS = 30 * 60 * 1000;
+
+function schedulePtyKill(termId, sessionObj, ptyProcess) {
+  sessionObj.killTimer = setTimeout(async () => {
+    const current = await getPtyCwd(termId);
+    saveCwd(termId, current);
+    ptySessions.delete(termId);
+    ptyProcess.kill();
+  }, PTY_GRACE_MS);
+  sessionObj.killTimer.unref?.();
+}
 
 function loadSavedCwd(termId) {
   if (!termId) return null;
@@ -44,8 +56,9 @@ function saveCwd(termId, dir) {
  * @param {import('ws').WebSocket} ws
  * @param {string} [termId]
  * @param {string} [cwd]
+ * @param {{ skipHistory?: boolean }} [options]
  */
-function attachLocalPty(ws, termId, cwd) {
+function attachLocalPty(ws, termId, cwd, options = {}) {
   if (termId) {
     const existing = ptySessions.get(termId);
     if (existing) {
@@ -55,7 +68,7 @@ function attachLocalPty(ws, termId, cwd) {
       }
       const ptyProcess = existing.proc;
       existing.ws = ws;
-      if (existing.history && ws.readyState === ws.OPEN) {
+      if (!options.skipHistory && existing.history && ws.readyState === ws.OPEN) {
         ws.send(JSON.stringify({ type: 'data', data: existing.history }));
       }
       ws.on('message', (raw) => {
@@ -65,6 +78,8 @@ function attachLocalPty(ws, termId, cwd) {
             ptyProcess.write(msg.data);
           } else if (msg.type === 'resize' && msg.cols && msg.rows) {
             ptyProcess.resize(Math.max(10, msg.cols), Math.max(4, msg.rows));
+          } else if (msg.type === 'ping' && ws.readyState === ws.OPEN) {
+            ws.send(JSON.stringify({ type: 'pong' }));
           }
         } catch {
           // Ignore
@@ -72,12 +87,7 @@ function attachLocalPty(ws, termId, cwd) {
       });
       ws.on('close', () => {
         if (existing.ws !== ws) return;
-        existing.killTimer = setTimeout(async () => {
-          const current = await getPtyCwd(termId);
-          saveCwd(termId, current);
-          ptySessions.delete(termId);
-          ptyProcess.kill();
-        }, 5000);
+        schedulePtyKill(termId, existing, ptyProcess);
       });
       return;
     }
@@ -139,6 +149,8 @@ function attachLocalPty(ws, termId, cwd) {
         ptyProcess.write(msg.data);
       } else if (msg.type === 'resize' && msg.cols && msg.rows) {
         ptyProcess.resize(Math.max(10, msg.cols), Math.max(4, msg.rows));
+      } else if (msg.type === 'ping' && ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify({ type: 'pong' }));
       }
     } catch {
       // Ignore malformed frames
@@ -148,12 +160,7 @@ function attachLocalPty(ws, termId, cwd) {
   ws.on('close', () => {
     if (cwdTimer) clearInterval(cwdTimer);
     if (termId) {
-      sessionObj.killTimer = setTimeout(async () => {
-        const current = await getPtyCwd(termId);
-        saveCwd(termId, current);
-        ptySessions.delete(termId);
-        ptyProcess.kill();
-      }, 5000);
+      schedulePtyKill(termId, sessionObj, ptyProcess);
     } else {
       ptyProcess.kill();
     }

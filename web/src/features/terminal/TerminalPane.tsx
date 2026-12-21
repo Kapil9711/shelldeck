@@ -39,41 +39,133 @@ export function TerminalPane({ token, termId, sshId, dockerId, initialCwd }: Ter
     termRef.current = term;
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const query = new URLSearchParams({ token, termId });
-    if (sshId) query.set('sshId', sshId);
-    if (dockerId) query.set('dockerId', dockerId);
-    if (initialCwd) query.set('cwd', initialCwd);
-    const ws = new WebSocket(`${proto}//${window.location.host}/ws/terminal?${query.toString()}`);
-    wsRef.current = ws;
+    let disposed = false;
+    let exited = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let pongTimer: ReturnType<typeof setTimeout> | null = null;
 
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    const buildWsUrl = (isReconnect: boolean) => {
+      const query = new URLSearchParams({ token, termId });
+      if (sshId) query.set('sshId', sshId);
+      if (dockerId) query.set('dockerId', dockerId);
+      if (initialCwd) query.set('cwd', initialCwd);
+      if (isReconnect) query.set('reconnect', '1');
+      return `${proto}//${window.location.host}/ws/terminal?${query.toString()}`;
     };
 
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'data') term.write(msg.data);
-      } catch {
-        // Ignore
+    const scheduleReconnect = () => {
+      if (disposed || exited || reconnectTimer) return;
+      const delay = Math.min(1000 * 2 ** reconnectAttempt, 10000);
+      reconnectAttempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        connect(true);
+      }, delay);
+    };
+
+    const connect = (isReconnect: boolean) => {
+      if (disposed || exited) return;
+      const current = wsRef.current;
+      if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+
+      const ws = new WebSocket(buildWsUrl(isReconnect));
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        reconnectAttempt = 0;
+        ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'data') {
+            term.write(msg.data);
+          } else if (msg.type === 'pong') {
+            if (pongTimer) {
+              clearTimeout(pongTimer);
+              pongTimer = null;
+            }
+          } else if (msg.type === 'exit') {
+            exited = true;
+          }
+        } catch {
+          // Ignore
+        }
+      };
+
+      ws.onerror = () => {
+        if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          ws.close();
+        }
+      };
+
+      ws.onclose = () => {
+        if (pongTimer) {
+          clearTimeout(pongTimer);
+          pongTimer = null;
+        }
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+        scheduleReconnect();
+      };
+    };
+
+    connect(false);
+
+    const ensureConnected = () => {
+      if (disposed || exited) return;
+      const ws = wsRef.current;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        reconnectAttempt = 0;
+        connect(true);
+        return;
+      }
+      if (ws.readyState === WebSocket.OPEN && !pongTimer) {
+        ws.send(JSON.stringify({ type: 'ping' }));
+        pongTimer = setTimeout(() => {
+          pongTimer = null;
+          if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+            ws.close();
+          }
+        }, 2000);
       }
     };
 
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') ensureConnected();
+    };
+
     const onData = term.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'data', data }));
+      } else {
+        ensureConnected();
       }
     });
 
     const onResize = () => {
+      const el = containerRef.current;
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
       fitAddon.fit();
-      if (ws.readyState === WebSocket.OPEN) {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
       }
     };
     const onSendText = (e: Event) => {
       const text = (e as CustomEvent<string>).detail;
-      if (text && ws.readyState === WebSocket.OPEN) {
+      const ws = wsRef.current;
+      if (text && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'data', data: text }));
         term.focus();
       }
@@ -95,17 +187,27 @@ export function TerminalPane({ token, termId, sshId, dockerId, initialCwd }: Ter
     window.addEventListener(`shelldeck:send-to-terminal-${termId}`, onSendText);
     window.addEventListener('shelldeck:send-to-terminal', onSendText);
     window.addEventListener('resize', onResize);
+    window.addEventListener('online', ensureConnected);
+    window.addEventListener('focus', ensureConnected);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     const observer = new ResizeObserver(() => onResize());
     observer.observe(containerRef.current);
 
     return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pongTimer) clearTimeout(pongTimer);
       observer.disconnect();
       window.removeEventListener(`shelldeck:export-log-${termId}`, onExportLog);
       window.removeEventListener(`shelldeck:send-to-terminal-${termId}`, onSendText);
       window.removeEventListener('shelldeck:send-to-terminal', onSendText);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('online', ensureConnected);
+      window.removeEventListener('focus', ensureConnected);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       onData.dispose();
-      ws.close();
+      wsRef.current?.close();
+      wsRef.current = null;
       term.dispose();
     };
   }, [token, sshId]);

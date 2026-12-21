@@ -302,6 +302,7 @@ export function FilePreview({ preview, token, sshId, onUpdated }: FilePreviewPro
           <MonacoEditor
             height="100%"
             theme="shelldeck-dark"
+            path={preview.path}
             beforeMount={(monaco) => {
               monaco.editor.defineTheme('shelldeck-dark', {
                 base: 'vs-dark',
@@ -312,6 +313,27 @@ export function FilePreview({ preview, token, sshId, onUpdated }: FilePreviewPro
                   'editorGutter.background': '#0b0f14',
                 },
               });
+
+              const compilerOptions = {
+                target: monaco.languages.typescript.ScriptTarget.ESNext,
+                module: monaco.languages.typescript.ModuleKind.ESNext,
+                moduleResolution: monaco.languages.typescript.ModuleResolutionKind.NodeJs,
+                jsx: monaco.languages.typescript.JsxEmit.ReactJSX,
+                allowJs: true,
+                allowNonTsExtensions: true,
+                esModuleInterop: true,
+              };
+              const diagnosticsOptions = {
+                noSemanticValidation: true,
+                noSyntaxValidation: false,
+              };
+              for (const defaults of [
+                monaco.languages.typescript.typescriptDefaults,
+                monaco.languages.typescript.javascriptDefaults,
+              ]) {
+                defaults.setCompilerOptions(compilerOptions);
+                defaults.setDiagnosticsOptions(diagnosticsOptions);
+              }
             }}
             language={getMonacoLanguage(preview.ext, preview.name)}
             value={draft}

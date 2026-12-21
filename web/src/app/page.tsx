@@ -603,7 +603,23 @@ export default function HomePage() {
 
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         <main style={{ flex: 1, display: 'flex', padding: 8, gap: 4, overflow: 'hidden' }}>
-          {paneOrder.map((paneType) => {
+          {tabs.map((tabItem) => {
+            const isCurrentTab = tabItem.id === activeTab.id;
+            return (
+              <div
+                key={tabItem.id}
+                style={{
+                  flex: 1,
+                  display: isCurrentTab ? 'flex' : 'none',
+                  gap: 4,
+                  overflow: 'hidden',
+                  minWidth: 0,
+                  height: '100%',
+                }}
+              >
+                {(() => {
+                  const activeTab = tabItem;
+                  return paneOrder.map((paneType) => {
             if (paneType === 'terminal' && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'terminal')) {
               const totalLeaves = countTermLeaves(activeTab.termTree);
               const renderTermNode = (node: TermNode): React.ReactNode => {
@@ -1259,6 +1275,10 @@ export default function HomePage() {
             }
 
             return null;
+          });
+                })()}
+              </div>
+            );
           })}
         </main>
 
