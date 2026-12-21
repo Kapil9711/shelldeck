@@ -4,6 +4,7 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { Client } = require('ssh2');
+const { renameDestination, searchFiles } = require('../files/fileService');
 
 const sshSessions = new Map();
 const PROFILES_PATH = path.join(os.homedir(), '.shelldeck', 'profiles.json');
@@ -132,40 +133,64 @@ function attachSshShell(sessionId, ws, cwd) {
   });
 }
 
-/**
- * Lists a remote directory over SFTP for an active SSH session.
- * @param {string} sessionId
- * @param {string} [targetPath]
- */
-function listSshDir(sessionId, targetPath = '/') {
+async function withSftp(sessionId, operation) {
   const session = sshSessions.get(sessionId);
-  if (!session) return Promise.reject(new Error('SSH session not found'));
+  if (!session) throw new Error('SSH session not found');
+  const sftp = await new Promise((resolve, reject) => {
+    session.conn.sftp((err, client) => err ? reject(err) : resolve(client));
+  });
+  try {
+    return await operation(sftp);
+  } finally {
+    sftp.end();
+  }
+}
 
+function readSftpEntries(sftp, dir, forSearch = false) {
   return new Promise((resolve, reject) => {
-    session.conn.sftp((err, sftp) => {
+    sftp.readdir(dir, (err, list) => {
       if (err) return reject(err);
-      const dir = targetPath || '/';
-      sftp.readdir(dir, (readErr, list) => {
-        sftp.end();
-        if (readErr) return reject(readErr);
-        const entries = list
-          .map((item) => ({
-            name: item.filename,
-            path: path.posix.join(dir, item.filename),
-            isDirectory: item.longname.startsWith('d'),
-          }))
-          .sort((a, b) => {
-            if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
-            return a.name.localeCompare(b.name);
-          });
-        resolve({
-          path: dir,
-          parent: path.posix.dirname(dir),
-          entries,
-        });
-      });
+      resolve(list.filter((item) =>
+        item.filename !== '.' && item.filename !== '..' &&
+        (!forSearch || /^[d-]/.test(item.longname))
+      ).map((item) => ({
+        name: item.filename,
+        path: path.posix.join(dir, item.filename),
+        isDirectory: item.attrs?.isDirectory() || item.longname.startsWith('d'),
+        modifiedAt: Number.isFinite(item.attrs?.mtime) ? item.attrs.mtime * 1000 : null,
+      })));
     });
   });
+}
+
+/** Lists a remote directory over SFTP and rejects if the session or path is unavailable. */
+function listSshDir(sessionId, targetPath = '/') {
+  return withSftp(sessionId, async (sftp) => {
+    const requested = targetPath || '/';
+    const dir = path.posix.isAbsolute(requested) ? path.posix.normalize(requested) :
+      await new Promise((resolve, reject) => {
+        sftp.realpath(requested, (err, absolute) => err ? reject(err) : resolve(absolute));
+      });
+    const entries = await readSftpEntries(sftp, dir);
+    entries.sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name));
+    return { path: dir, parent: path.posix.dirname(dir), entries };
+  });
+}
+
+/** Searches a remote folder over one SFTP channel for the active SSH session. */
+function searchSshFiles(sessionId, root, query, showHidden, signal) {
+  return withSftp(sessionId, (sftp) =>
+    searchFiles(root, query, showHidden, (dir) => readSftpEntries(sftp, dir, true), signal)
+  );
+}
+
+/** Renames a sibling through standard SFTP rename, which rejects an existing destination. */
+function renameSshEntry(sessionId, filePath, name) {
+  const destination = renameDestination(filePath, name, path.posix);
+  if (destination === filePath) return Promise.resolve({ path: destination });
+  return withSftp(sessionId, (sftp) => new Promise((resolve, reject) => {
+    sftp.rename(filePath, destination, (err) => err ? reject(err) : resolve({ path: destination }));
+  }));
 }
 
 /**
@@ -261,6 +286,8 @@ module.exports = {
   connectSsh,
   attachSshShell,
   listSshDir,
+  searchSshFiles,
+  renameSshEntry,
   readSshPreview,
   writeSshFile,
   createSshEntry,

@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
-import { FolderTree, KeyRound, Monitor, Plus, Terminal, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Database, FolderTree, KeyRound, LoaderCircle, Monitor, Plus, Terminal, X } from 'lucide-react';
+import { saveMongoWorkspace } from './mongoWorkspaceClient';
 
 export interface WorkspaceTab {
   id: string;
@@ -9,6 +10,7 @@ export interface WorkspaceTab {
 }
 
 interface TopBarProps {
+  token: string;
   tabs: WorkspaceTab[];
   activeTabId: string;
   connectionLabel: string;
@@ -24,6 +26,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+  token,
   tabs,
   activeTabId,
   connectionLabel,
@@ -188,6 +191,7 @@ export function TopBar({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <SaveWorkspaceButton token={token} />
         <button
           onClick={onOpenSsh}
           style={{
@@ -296,5 +300,58 @@ export function TopBar({
         </div>
       )}
     </header>
+  );
+}
+
+/** Saves the same workspace snapshot as the MongoDB Settings panel. */
+function SaveWorkspaceButton({ token }: { token: string }) {
+  const [state, setState] = useState<{ phase: 'idle' | 'saving' | 'saved' | 'error'; message?: string }>({ phase: 'idle' });
+  useEffect(() => {
+    if (state.phase !== 'saved' && state.phase !== 'error') return;
+    const timer = setTimeout(() => setState({ phase: 'idle' }), 4500);
+    return () => clearTimeout(timer);
+  }, [state]);
+
+  async function save() {
+    setState({ phase: 'saving' });
+    try {
+      await saveMongoWorkspace(token);
+      setState({ phase: 'saved', message: 'Workspace saved to MongoDB.' });
+    } catch (error) {
+      setState({ phase: 'error', message: error instanceof Error ? error.message : 'Could not save workspace.' });
+    }
+  }
+
+  return (
+    <div style={{ position: 'relative', display: 'flex' }}>
+      <button
+        type="button"
+        title="Save state to MongoDB"
+        aria-label="Save state to MongoDB"
+        disabled={!token || state.phase === 'saving'}
+        aria-busy={state.phase === 'saving'}
+        onClick={() => void save()}
+        style={{
+          display: 'grid', placeItems: 'center', padding: 5, borderRadius: 6,
+          border: '1px solid var(--border)', background: 'var(--bg-elevated)',
+          color: state.phase === 'saved' ? 'var(--accent)' : 'var(--text-muted)', cursor: 'pointer',
+        }}
+      >
+        {state.phase === 'saving' ? <LoaderCircle size={14} /> : state.phase === 'saved' ? <Check size={14} /> : <Database size={14} />}
+      </button>
+      {state.message && (
+        <span
+          role={state.phase === 'error' ? 'alert' : 'status'}
+          style={{
+            position: 'absolute', zIndex: 145, top: 'calc(100% + 6px)', right: 0,
+            width: 'max-content', maxWidth: 'min(240px, 70vw)', padding: '7px 9px',
+            background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 6,
+            color: state.phase === 'error' ? 'var(--danger)' : 'var(--text-primary)', fontSize: 12,
+          }}
+        >
+          {state.message}
+        </span>
+      )}
+    </div>
   );
 }

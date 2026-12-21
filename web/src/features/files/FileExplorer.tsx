@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import {
   ArrowUp,
   ChevronDown,
@@ -8,60 +8,18 @@ import {
   Eye,
   EyeOff,
   FilePlus,
-  FileText,
   FolderPlus,
+  Search,
 } from 'lucide-react';
-
-function getFileIcon(name: string, isDirectory: boolean) {
-  if (isDirectory) {
-    return (
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="#58a6ff" style={{ flexShrink: 0 }}>
-        <path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z" />
-      </svg>
-    );
-  }
-  const lower = name.toLowerCase();
-  const badge = (label: string, bg: string, fg = '#0b0f14') => (
-    <span
-      style={{
-        width: 16,
-        height: 16,
-        borderRadius: 3,
-        background: bg,
-        color: fg,
-        fontSize: 8.5,
-        fontWeight: 700,
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-        letterSpacing: -0.3,
-      }}
-    >
-      {label}
-    </span>
-  );
-
-  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return badge('TS', '#3178c6', '#ffffff');
-  if (lower.endsWith('.js') || lower.endsWith('.jsx') || lower.endsWith('.mjs')) return badge('JS', '#f7df1e');
-  if (lower.endsWith('.json')) return badge('{}', '#cbcb41');
-  if (lower.endsWith('.md')) return badge('MD', '#519aba', '#ffffff');
-  if (lower.endsWith('.css')) return badge('#', '#42a5f5', '#ffffff');
-  if (lower.endsWith('.html')) return badge('<>', '#e34c26', '#ffffff');
-  if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.svg') || lower.endsWith('.webp')) {
-    return badge('IMG', '#a371f7', '#ffffff');
-  }
-  if (lower.endsWith('.pem') || lower.endsWith('.key') || lower.endsWith('.env')) {
-    return badge('KEY', '#f0883e');
-  }
-  if (lower.endsWith('.sh') || lower.endsWith('.zsh')) return badge('SH', '#3fb950');
-  return <FileText size={15} color="#8b949e" style={{ flexShrink: 0 }} />;
-}
+import { getFileIcon } from './fileIcons';
+import { FileActionsMenu, FindFileDialog, RenameFileDialog, relativeFilePath } from './FileExplorerActions';
+import { useExplorerPreferences } from './explorerPreferences';
 
 export interface FileEntry {
   name: string;
   path: string;
   isDirectory: boolean;
+  modifiedAt?: number | null;
 }
 
 interface FileExplorerProps {
@@ -69,17 +27,24 @@ interface FileExplorerProps {
   sshId: string | null;
   initialPath?: string;
   mode?: 'browser' | 'tree';
-  onSelectFile: (filePath: string) => void;
+  findRequested?: boolean;
+  onFindHandled?: () => void;
+  onSelectFile: (filePath: string) => void | Promise<void>;
   onPathChange?: (path: string) => void;
+  onFocus?: () => void;
 }
 
+/** Browses a local or SFTP folder and delegates file opening to the workspace preview. */
 export function FileExplorer({
   token,
   sshId,
   initialPath,
   mode = 'browser',
+  findRequested,
+  onFindHandled,
   onSelectFile,
   onPathChange,
+  onFocus,
 }: FileExplorerProps) {
   const [currentPath, setCurrentPath] = useState<string>('');
   const [parentPath, setParentPath] = useState<string>('');
@@ -87,18 +52,11 @@ export function FileExplorer({
   const [expanded, setExpanded] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState<string>('');
   const [creating, setCreating] = useState<{ isDirectory: boolean; name: string } | null>(null);
-  const [showHidden, setShowHidden] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return localStorage.getItem('shelldeck:showHidden') === 'true';
-  });
-
-  const toggleHidden = () => {
-    setShowHidden((prev) => {
-      const next = !prev;
-      localStorage.setItem('shelldeck:showHidden', String(next));
-      return next;
-    });
-  };
+  const { sort, setSort, showHidden, toggleHidden } = useExplorerPreferences();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [renameEntry, setRenameEntry] = useState<FileEntry | null>(null);
+  const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number; anchor: HTMLButtonElement } | null>(null);
+  const dismissMenu = useCallback(() => setMenu(null), []);
 
   const loadDir = async (target?: string) => {
     try {
@@ -121,10 +79,66 @@ export function FileExplorer({
   useEffect(() => {
     if (token) {
       setExpanded({});
+      setMenu(null);
+      setSearchOpen(false);
+      setRenameEntry(null);
       loadDir(mode === 'tree' ? initialPath : initialPath || (sshId ? '/' : undefined));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, sshId, initialPath, mode]);
+
+  useEffect(() => {
+    if (!findRequested || !currentPath || !token) return;
+    setMenu(null);
+    setSearchOpen(true);
+    onFindHandled?.();
+  }, [findRequested, currentPath, token, onFindHandled]);
+
+  function visibleEntries(list: FileEntry[]) {
+    return list.filter((entry) => showHidden || !entry.name.startsWith('.')).sort((a, b) => {
+      const byName = a.name.localeCompare(b.name, undefined, { numeric: true });
+      if (sort === 'newest' || sort === 'oldest') {
+        if (a.modifiedAt == null) return b.modifiedAt == null ? byName : 1;
+        if (b.modifiedAt == null) return -1;
+        return (sort === 'newest' ? b.modifiedAt - a.modifiedAt : a.modifiedAt - b.modifiedAt) || byName;
+      }
+      return Number(b.isDirectory) - Number(a.isDirectory) || (sort === 'name-desc' ? -byName : byName);
+    });
+  }
+
+  function openActions(event: MouseEvent<HTMLButtonElement>, entry: FileEntry) {
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    setMenu({ entry, x: event.clientX || bounds.left, y: event.clientY || bounds.bottom, anchor: event.currentTarget });
+  }
+
+  async function openFile(filePath: string) {
+    try {
+      setError('');
+      await onSelectFile(filePath);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open the file.');
+    }
+  }
+
+  async function rename(entry: FileEntry, name: string) {
+    const response = await fetch(`/api/files/rename?${new URLSearchParams({ token })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: entry.path, name, sshId }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not rename the item.');
+    const update = (list: FileEntry[]) => list.map((item) =>
+      item.path === entry.path ? { ...item, name, path: result.path } : item
+    );
+    setEntries(update);
+    setExpanded((previous) => Object.fromEntries(
+      Object.entries(previous)
+        .filter(([folder]) => folder !== entry.path && relativeFilePath(folder, entry.path) === folder)
+        .map(([folder, list]) => [folder, update(list)])
+    ));
+  }
 
   const toggleTreeFolder = async (folderPath: string) => {
     if (expanded[folderPath]) {
@@ -156,8 +170,7 @@ export function FileExplorer({
   ]);
 
   const renderTreeEntries = (list: FileEntry[], depth = 0): React.ReactNode =>
-    list
-      .filter((entry) => showHidden || !entry.name.startsWith('.'))
+    visibleEntries(list)
       .map((entry) => {
         const isOpen = Boolean(expanded[entry.path]);
         const isDimmed = DIMMED_NAMES.has(entry.name);
@@ -168,7 +181,8 @@ export function FileExplorer({
               onDragStart={(e) => {
                 e.dataTransfer.setData('text/plain', entry.path);
               }}
-              onClick={() => (entry.isDirectory ? toggleTreeFolder(entry.path) : onSelectFile(entry.path))}
+              onClick={() => (entry.isDirectory ? toggleTreeFolder(entry.path) : void openFile(entry.path))}
+              onContextMenu={(event) => openActions(event, entry)}
               style={{
                 width: '100%',
                 background: 'transparent',
@@ -208,6 +222,8 @@ export function FileExplorer({
 
   return (
     <div
+      onFocus={onFocus}
+      onContextMenu={(event) => event.preventDefault()}
       style={{
         width: '100%',
         background: 'var(--bg-panel)',
@@ -223,6 +239,7 @@ export function FileExplorer({
           display: 'flex',
           alignItems: 'center',
           gap: 6,
+          flexWrap: 'wrap',
           fontSize: 12,
           color: 'var(--text-muted)',
         }}
@@ -247,6 +264,27 @@ export function FileExplorer({
         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {currentPath || '~'}
         </span>
+        <select
+          aria-label="Sort files"
+          title="Sort files"
+          value={sort}
+          onChange={(event) => setSort(event.target.value)}
+          style={{ background: 'var(--bg-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, fontSize: 11 }}
+        >
+          <option value="name">Name A–Z</option>
+          <option value="name-desc">Name Z–A</option>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+        <button
+          onClick={() => { setMenu(null); setSearchOpen(true); }}
+          disabled={!currentPath || !token}
+          aria-label="Find a file"
+          title="Find a file (⌘P / Ctrl+P)"
+          style={{ background: 'var(--bg-elevated)', border: '1px solid var(--border)', color: 'var(--text-muted)', borderRadius: 4, padding: 4, cursor: 'pointer', display: 'flex' }}
+        >
+          <Search size={12} />
+        </button>
         <button
           onClick={() => setCreating({ isDirectory: false, name: '' })}
           title="New File"
@@ -345,8 +383,7 @@ export function FileExplorer({
       <div style={{ flex: 1, overflowY: 'auto', padding: 6 }}>
         {mode === 'tree'
           ? renderTreeEntries(entries)
-          : entries
-              .filter((entry) => showHidden || !entry.name.startsWith('.'))
+          : visibleEntries(entries)
               .map((entry) => (
           <button
             key={entry.path}
@@ -354,7 +391,8 @@ export function FileExplorer({
             onDragStart={(e) => {
               e.dataTransfer.setData('text/plain', entry.path);
             }}
-            onClick={() => (entry.isDirectory ? loadDir(entry.path) : onSelectFile(entry.path))}
+            onClick={() => (entry.isDirectory ? loadDir(entry.path) : void openFile(entry.path))}
+            onContextMenu={(event) => openActions(event, entry)}
             style={{
               width: '100%',
               background: 'transparent',
@@ -379,6 +417,26 @@ export function FileExplorer({
           </button>
         ))}
       </div>
+      {menu && <FileActionsMenu
+        {...menu}
+        root={currentPath}
+        onClose={() => { dismissMenu(); menu.anchor.focus(); }}
+        onRename={() => { setRenameEntry(menu.entry); dismissMenu(); }}
+        onError={setError}
+      />}
+      {renameEntry && <RenameFileDialog
+        entry={renameEntry}
+        onRename={(name) => rename(renameEntry, name)}
+        onClose={() => setRenameEntry(null)}
+      />}
+      {searchOpen && <FindFileDialog
+        token={token}
+        root={currentPath}
+        sshId={sshId}
+        showHidden={showHidden}
+        onClose={() => setSearchOpen(false)}
+        onOpen={onSelectFile}
+      />}
     </div>
   );
 }

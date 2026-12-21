@@ -123,6 +123,7 @@ export default function HomePage() {
   const [showPalette, setShowPalette] = useState(false);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [findExplorer, setFindExplorer] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<AppearancePrefs>(DEFAULT_PREFS);
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string; password?: string; state: Record<string, unknown> }>>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState('home');
@@ -169,6 +170,25 @@ export default function HomePage() {
   };
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+  const visibleExplorers = activeTab.fileExplorers.filter((pane) => !activeTab.maximizedBlock || activeTab.maximizedBlock === pane.id);
+  const shortcutExplorer = visibleExplorers.find((pane) => pane.id === activeBlock) ?? visibleExplorers[0];
+  const shortcutBlocked = Boolean(activeTab.preview || activeTab.showNetwork || activeTab.showProcesses ||
+    showPalette || showWorkspaceModal || showSshModal || showDockerModal || showSettingsModal);
+
+  useEffect(() => {
+    function handleFindShortcut(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey ||
+          (event.code !== 'KeyP' && event.key.toLowerCase() !== 'p')) return;
+      // Reserve the shortcut even when there is no explorer ready to open.
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat && !shortcutBlocked && !document.querySelector('dialog[open]') && shortcutExplorer) {
+        setFindExplorer(shortcutExplorer.id);
+      }
+    }
+    window.addEventListener('keydown', handleFindShortcut, true);
+    return () => window.removeEventListener('keydown', handleFindShortcut, true);
+  }, [shortcutExplorer, shortcutBlocked]);
 
   const updateActiveTab = (patch: Partial<TabState>) => {
     setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, ...patch } : t)));
@@ -495,22 +515,38 @@ export default function HomePage() {
         // Fallback to default
       }
     }
+    const id = `files-${Date.now()}`;
     updateActiveTab({
-      fileExplorers: [...activeTab.fileExplorers, { id: `files-${Date.now()}`, initialPath }],
+      fileExplorers: [...activeTab.fileExplorers, { id, initialPath }],
       maximizedBlock: null,
     });
-    setActiveBlock('files');
+    setActiveBlock(id);
   };
 
-  const handleSelectFile = async (filePath: string) => {
+  const toggleFiles = () => {
+    if (activeTab.fileExplorers.length) {
+      const maximized = activeTab.fileExplorers.some(({ id }) => id === activeTab.maximizedBlock);
+      updateActiveTab({ fileExplorers: [], ...(maximized ? { maximizedBlock: null } : {}) });
+      return;
+    }
+    const id = `files-${Date.now()}`;
+    updateActiveTab({ fileExplorers: [{ id }], maximizedBlock: null });
+    setActiveBlock(id);
+  };
+
+  const openFilePreview = async (filePath: string) => {
     if (!token) return;
     const params = new URLSearchParams({ token, path: filePath });
     if (activeTab.sshSession) params.set('sshId', activeTab.sshSession.id);
     const res = await fetch(`/api/files/preview?${params.toString()}`);
-    if (res.ok) {
-      updateActiveTab({ preview: await res.json() });
-      setActiveBlock('preview');
-    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not open the file.');
+    updateActiveTab({ preview: data });
+    setActiveBlock('preview');
+  };
+
+  const handleSelectFile = (filePath: string) => {
+    void openFilePreview(filePath).catch(() => {});
   };
 
   const handleOpenAiDoc = async (termId: string, filename: 'GEMINI.md' | 'AGENTS.md') => {
@@ -548,6 +584,7 @@ export default function HomePage() {
         <div style={{ position: 'fixed', inset: 0, zIndex: 9999, cursor: 'col-resize' }} />
       )}
       <TopBar
+        token={token}
         tabs={tabs}
         activeTabId={activeTab.id}
         connectionLabel={activeTab.sshSession ? activeTab.sshSession.label : 'local'}
@@ -559,12 +596,7 @@ export default function HomePage() {
           setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)))
         }
         onCloseTab={handleCloseTab}
-        onToggleFiles={() =>
-          updateActiveTab({
-            fileExplorers:
-              activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
-          })
-        }
+        onToggleFiles={toggleFiles}
         onOpenSsh={() => setShowSshModal(true)}
         onResetLocal={() => updateActiveTab({ sshSession: null, preview: null })}
       />
@@ -842,14 +874,14 @@ export default function HomePage() {
                         title="Files"
                         badge={activeTab.sshSession ? 'sftp' : 'local'}
                         icon={<FolderTree size={13} color="var(--accent-blue)" />}
-                        active={activeBlock === 'files'}
+                        active={activeBlock === pane.id}
                         maximized={activeTab.maximizedBlock === pane.id}
                         draggableHeader
                         onHeaderDragStart={() => {
                           dragPaneRef.current = 'files';
                         }}
                         onHeaderDrop={() => movePane('files')}
-                        onFocus={() => setActiveBlock('files')}
+                        onFocus={() => setActiveBlock(pane.id)}
                         onToggleMaximize={() =>
                           updateActiveTab({
                             maximizedBlock: activeTab.maximizedBlock === pane.id ? null : pane.id,
@@ -867,7 +899,10 @@ export default function HomePage() {
                           sshId={activeTab.sshSession?.id || null}
                           initialPath={pane.initialPath}
                           mode={pane.initialPath ? 'tree' : 'browser'}
-                          onSelectFile={handleSelectFile}
+                          findRequested={findExplorer === pane.id && !shortcutBlocked}
+                          onFindHandled={() => setFindExplorer(null)}
+                          onFocus={() => setActiveBlock(pane.id)}
+                          onSelectFile={openFilePreview}
                         />
                     </BlockFrame>
                   </div>
@@ -1235,12 +1270,7 @@ export default function HomePage() {
           showProcesses={activeTab.showProcesses}
           showNetwork={activeTab.showNetwork}
           showSystem={activeTab.showSystem}
-          onToggleFiles={() =>
-            updateActiveTab({
-              fileExplorers:
-                activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
-            })
-          }
+          onToggleFiles={toggleFiles}
           onToggleContext={() => updateActiveTab({ showContext: !activeTab.showContext })}
           onToggleRules={() => updateActiveTab({ showRules: !activeTab.showRules })}
           onToggleBrowser={() => updateActiveTab({ showBrowser: !activeTab.showBrowser })}
@@ -1283,10 +1313,7 @@ export default function HomePage() {
             id: 'toggle-files',
             label: 'Toggle File Explorer',
             hint: 'Panel',
-            run: () =>
-              updateActiveTab({
-                fileExplorers: activeTab.fileExplorers.length > 0 ? [] : [{ id: `files-${Date.now()}` }],
-              }),
+            run: toggleFiles,
           },
           { id: 'toggle-context', label: 'Toggle AI Context', hint: 'Panel', run: () => updateActiveTab({ showContext: !activeTab.showContext }) },
           { id: 'toggle-rules', label: 'Toggle Global AI Rules', hint: 'Panel', run: () => updateActiveTab({ showRules: !activeTab.showRules }) },
@@ -1362,6 +1389,7 @@ export default function HomePage() {
 
       <SettingsModal
         open={showSettingsModal}
+        token={token}
         prefs={prefs}
         onChangePrefs={setPrefs}
         onClose={() => setShowSettingsModal(false)}
@@ -1562,8 +1590,8 @@ export default function HomePage() {
               width: '92vw',
               maxWidth: 1100,
               height: 'calc(100vh - 36px)',
-              minWidth: 520,
-              minHeight: 340,
+              minWidth: 'min(520px, 100%)',
+              minHeight: 'min(340px, 100%)',
               resize: 'both',
               background: 'var(--bg-panel)',
               border: '1px solid var(--border)',

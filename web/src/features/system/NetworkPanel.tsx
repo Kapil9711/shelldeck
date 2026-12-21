@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { RotateCw, Wifi } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Laptop, Radio, RotateCw, Search, Wifi } from 'lucide-react';
+import styles from './NetworkPanel.module.css';
 
 interface LocalPort {
   port: number;
@@ -15,107 +16,175 @@ interface LanDevice {
   mac: string;
 }
 
-export function NetworkPanel({ token, sshId }: { token: string; sshId?: string | null }) {
-  const [ports, setPorts] = useState<LocalPort[]>([]);
-  const [devices, setDevices] = useState<LanDevice[]>([]);
-  const [scanned, setScanned] = useState<Record<string, number[]>>({});
-  const [scanningIp, setScanningIp] = useState<string | null>(null);
+interface Scan {
+  pending?: boolean;
+  ports?: number[];
+  error?: boolean;
+}
 
-  const loadLocal = async () => {
-    if (!token) return;
-    const q = new URLSearchParams({ token });
-    if (sshId) q.set('sshId', sshId);
-    const res = await fetch(`/api/ports?${q.toString()}`);
-    if (res.ok) setPorts((await res.json()).ports || []);
-  };
-
-  const loadDevices = async () => {
-    if (!token) return;
-    const res = await fetch(`/api/network/devices?token=${encodeURIComponent(token)}`);
-    if (res.ok) setDevices((await res.json()).devices || []);
-  };
+function useInventory<T>(url: string, field: string) {
+  const [items, setItems] = useState<T[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(Boolean(url));
+  const [error, setError] = useState(false);
 
   useEffect(() => {
-    loadLocal();
-    loadDevices();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+    if (!url) return;
+    const request = new AbortController();
+    setLoading(true);
+    setError(false);
 
-  const scanDevicePorts = async (ip: string) => {
-    setScanningIp(ip);
-    try {
-      const res = await fetch(`/api/network/scan?token=${encodeURIComponent(token)}&ip=${encodeURIComponent(ip)}`);
-      if (res.ok) {
-        const data = await res.json();
-        setScanned((prev) => ({ ...prev, [ip]: data.openPorts || [] }));
+    async function load() {
+      try {
+        const response = await fetch(url, { signal: request.signal });
+        if (!response.ok) throw new Error('Request failed');
+        const data = await response.json();
+        if (!request.signal.aborted) setItems(data[field] || []);
+      } catch {
+        if (!request.signal.aborted) setError(true);
+      } finally {
+        if (!request.signal.aborted) setLoading(false);
       }
-    } finally {
-      setScanningIp(null);
     }
-  };
+
+    void load();
+    return () => request.abort();
+  }, [url, field, revision]);
+
+  return { items, loading, error, refresh: () => setRevision((value) => value + 1) };
+}
+
+function Section({ title, icon, count, loading, refresh, children }: {
+  title: string;
+  icon: ReactNode;
+  count: number;
+  loading: boolean;
+  refresh: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className={styles.section} aria-label={title} aria-busy={loading}>
+      <header className={styles.header}>
+        <span className={styles.icon}>{icon}</span>
+        <h2>{title}</h2>
+        <span className={styles.count}>{count}</span>
+        <button
+          className={styles.button}
+          onClick={refresh}
+          disabled={loading}
+          aria-label={`Refresh ${title.toLowerCase()}`}
+          title={`Refresh ${title.toLowerCase()}`}
+        >
+          <RotateCw size={15} className={loading ? styles.spinning : undefined} />
+        </button>
+      </header>
+      <div className={styles.body}>{children}</div>
+    </section>
+  );
+}
+
+function OpenPorts({ token, sshId }: { token: string; sshId?: string | null }) {
+  const query = new URLSearchParams({ token });
+  if (sshId) query.set('sshId', sshId);
+  const { items, loading, error, refresh } = useInventory<LocalPort>(token ? `/api/ports?${query}` : '', 'ports');
 
   return (
-    <div style={{ width: '100%', height: '100%', display: 'flex', background: 'var(--bg-panel)', fontSize: 12, overflow: 'hidden' }}>
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', borderRight: '1px solid var(--border)' }}>
-        <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600 }}>
-          <span>This Device Open Ports ({ports.length})</span>
-          <button onClick={loadLocal} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
-            <RotateCw size={12} />
-          </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
-          {ports.map((p) => (
-            <div key={p.port} style={{ padding: '6px 8px', borderRadius: 6, background: 'var(--bg-root)', border: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--accent)', fontFamily: 'monospace', fontWeight: 600 }}>:{p.port}</span>
-              <span style={{ color: 'var(--text-primary)' }}>{p.command}</span>
-              <span style={{ color: 'var(--text-muted)', fontFamily: 'monospace' }}>PID {p.pid}</span>
-            </div>
-          ))}
-        </div>
-      </div>
+    <Section title={sshId ? 'SSH host ports' : 'Open ports'} icon={<Radio size={17} />} count={items.length} loading={loading} refresh={refresh}>
+      {error && <p className={styles.error} role="status">Could not load ports. Try refreshing.</p>}
+      {items.length > 0 ? (
+        <table className={styles.ports}>
+          <thead><tr><th>Port</th><th>Process</th><th>PID</th></tr></thead>
+          <tbody>
+            {items.map(({ port, command, pid }) => (
+              <tr key={port}>
+                <td><span className={styles.port}>:{port}</span></td>
+                <td><span className={styles.command} title={pid ? command : undefined}>{pid ? command : 'Unavailable'}</span></td>
+                <td>{pid || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : !error && (
+        <p className={styles.empty} role="status">{loading ? 'Loading ports…' : 'No listening ports found.'}</p>
+      )}
+    </Section>
+  );
+}
 
-      <div style={{ flex: 1.2, display: 'flex', flexDirection: 'column', background: 'var(--bg-root)' }}>
-        <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border)', background: 'var(--bg-panel)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontWeight: 600 }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Wifi size={13} color="var(--accent-blue)" /> Wi-Fi / LAN Devices ({devices.length})
-          </span>
-          <button onClick={loadDevices} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', display: 'flex' }}>
-            <RotateCw size={12} />
-          </button>
-        </div>
-        <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {devices.map((d) => (
-            <div key={d.ip} style={{ padding: '8px 10px', borderRadius: 6, background: 'var(--bg-panel)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                <div>
-                  <div style={{ fontWeight: 600 }}>{d.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: 'monospace' }}>{d.ip} · {d.mac}</div>
+function LanDevices({ token }: { token: string }) {
+  const query = new URLSearchParams({ token });
+  const { items, loading, error, refresh } = useInventory<LanDevice>(token ? `/api/network/devices?${query}` : '', 'devices');
+  const [filter, setFilter] = useState('');
+  const [scans, setScans] = useState<Record<string, Scan>>({});
+  const search = filter.trim().toLowerCase();
+  const visible = items.filter(({ name, ip, mac }) =>
+    [name, ip, mac].some((value) => value.toLowerCase().includes(search))
+  );
+
+  async function scanDevicePorts(ip: string) {
+    setScans((previous) => ({ ...previous, [ip]: { pending: true } }));
+    try {
+      const response = await fetch(`/api/network/scan?${new URLSearchParams({ token, ip })}`);
+      if (!response.ok) throw new Error('Scan failed');
+      const { openPorts } = await response.json();
+      setScans((previous) => ({ ...previous, [ip]: { ports: openPorts } }));
+    } catch {
+      setScans((previous) => ({ ...previous, [ip]: { error: true } }));
+    }
+  }
+
+  return (
+    <Section title="LAN devices" icon={<Wifi size={17} />} count={items.length} loading={loading} refresh={refresh}>
+      {error && <p className={styles.error} role="status">Could not load LAN devices. Try refreshing.</p>}
+      {items.length > 0 && (
+        <label className={styles.search}>
+          <Search aria-hidden="true" size={15} />
+          <input type="search" aria-label="Filter LAN devices" placeholder="Filter by name, IP, or MAC" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        </label>
+      )}
+      {visible.length > 0 ? (
+        <ul className={styles.devices}>
+          {visible.map(({ name, ip, mac }) => {
+            const scan = scans[ip];
+            return (
+              <li className={styles.device} key={ip}>
+                <div className={styles.deviceRow}>
+                  <Laptop className={styles.deviceIcon} aria-hidden="true" size={19} />
+                  <div className={styles.identity}>
+                    <strong title={name}>{name}</strong>
+                    <div className={styles.address}><span>{ip}</span><span>{mac}</span></div>
+                  </div>
+                  <button className={styles.button} disabled={scan?.pending} onClick={() => void scanDevicePorts(ip)}>
+                    {scan?.pending ? 'Scanning…' : 'Scan ports'}
+                  </button>
                 </div>
-                <button
-                  onClick={() => scanDevicePorts(d.ip)}
-                  disabled={scanningIp === d.ip}
-                  style={{
-                    padding: '4px 8px',
-                    borderRadius: 5,
-                    border: 'none',
-                    background: 'var(--accent-blue)',
-                    color: '#0b0f14',
-                    fontWeight: 600,
-                    fontSize: 11,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {scanningIp === d.ip ? 'Scanning...' : 'Scan Ports'}
-                </button>
-              </div>
-              {scanned[d.ip] && (
-                <div style={{ fontSize: 11, fontFamily: 'monospace', color: scanned[d.ip].length ? 'var(--accent)' : 'var(--text-muted)' }}>
-                  {scanned[d.ip].length ? `Open: ${scanned[d.ip].map((p) => `:${p}`).join(', ')}` : 'No common ports open'}
-                </div>
-              )}
-            </div>
-          ))}
-        </div>
+                {scan?.error && <p className={styles.error} role="status">Scan failed. Try again.</p>}
+                {scan?.ports && (
+                  <div className={styles.results} role="status">
+                    {scan.ports.length ? (
+                      <>Open ports {scan.ports.map((port) => <span className={styles.port} key={port}>:{port}</span>)}</>
+                    ) : 'No common ports open'}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (!error || items.length > 0) && (
+        <p className={styles.empty} role="status">
+          {loading ? 'Loading LAN devices…' : search && items.length ? 'No devices match your filter.' : 'No LAN devices found in the neighbor cache.'}
+        </p>
+      )}
+    </Section>
+  );
+}
+
+export function NetworkPanel({ token, sshId }: { token: string; sshId?: string | null }) {
+  return (
+    <div className={styles.panel}>
+      <div className={styles.grid}>
+        <OpenPorts key={sshId || 'local'} token={token} sshId={sshId} />
+        <LanDevices token={token} />
       </div>
     </div>
   );

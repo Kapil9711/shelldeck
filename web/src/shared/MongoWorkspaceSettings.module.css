@@ -1,0 +1,65 @@
+.section {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  font-size: 12px;
+}
+
+.header, .header h2, .connected, .actions, .section button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header { justify-content: space-between; }
+.header h2 { font-size: 13px; font-weight: 600; }
+.header h2 svg { color: var(--accent-blue); }
+.connected { color: var(--accent); }
+.disconnected, .detail, .form label { color: var(--text-muted); }
+.detail strong { color: var(--text-primary); overflow-wrap: anywhere; }
+.error { color: var(--danger); }
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 7px;
+}
+
+.form label { display: grid; gap: 5px; }
+.form input, .section button {
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-root);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.form input { width: 100%; padding: 5px 8px; }
+.section button { justify-content: center; padding: 5px 9px; cursor: pointer; }
+.section button:disabled { opacity: 0.5; cursor: default; }
+.section button:not(:disabled):hover { background: var(--bg-hover); }
+.actions button { flex: 1; }
+
+.confirmation {
+  width: min(380px, calc(100vw - 24px));
+  margin: auto;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: 0 16px 48px #0008;
+}
+
+.confirmation::backdrop { background: #05080ca0; }
+.confirmation h2 { margin-bottom: 8px; font-size: 15px; }
+.confirmation p { margin-bottom: 12px; line-height: 1.5; }
+.confirmation p:not(.error) { color: var(--text-muted); }
+.confirmationActions { display: flex; justify-content: flex-end; gap: 8px; }
+.confirmationActions button:last-child { background: var(--accent-blue); color: #0b0f14; }
+.confirmationActions button:last-child:hover:not(:disabled) { background: var(--accent-blue); filter: brightness(1.1); }

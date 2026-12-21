@@ -12,8 +12,8 @@ const { WebSocketServer } = require('ws');
 
 const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
-const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc } = require('./features/files/fileService');
-const { connectSsh, attachSshShell, listSshDir, readSshPreview, writeSshFile, createSshEntry, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
+const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc, renameLocalEntry, searchFiles } = require('./features/files/fileService');
+const { connectSsh, attachSshShell, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
 const {
   getGitStatus,
   stageFile,
@@ -28,6 +28,8 @@ const {
 } = require('./features/git/gitService');
 const { readContext, appendContext, clearContext, appendCompressedLog } = require('./features/context/contextService');
 const { readGlobalRules, writeGlobalRules } = require('./features/context/rulesService');
+const { listLanDevices } = require('./features/system/networkDevices');
+const { createMongoWorkspace } = require('./features/system/mongoWorkspace');
 
 /**
  * Starts the ShellDeck HTTP + WebSocket server.
@@ -35,7 +37,6 @@ const { readGlobalRules, writeGlobalRules } = require('./features/context/rulesS
 async function startServer() {
   const config = getConfig();
   const app = express();
-  app.use(express.json());
 
   // Token auth for all /api routes
   app.use('/api', (req, res, next) => {
@@ -45,6 +46,9 @@ async function startServer() {
     }
     next();
   });
+  const mongoWorkspace = createMongoWorkspace();
+  app.use('/api/state/mongodb', mongoWorkspace.router);
+  app.use(express.json());
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -245,6 +249,37 @@ async function startServer() {
     }
   });
 
+  app.get('/api/files/search', async (req, res) => {
+    const { path: root, q, sshId, hidden } = req.query;
+    if (typeof root !== 'string' || !root || typeof q !== 'string' || !q.trim()) {
+      return res.status(400).json({ error: 'A folder and file name are required.' });
+    }
+    const request = new AbortController();
+    res.once('close', () => request.abort());
+    try {
+      const showHidden = hidden === 'true';
+      const result = sshId
+        ? await searchSshFiles(String(sshId), root, q, showHidden, request.signal)
+        : await searchFiles(root, q, showHidden, async (dir) => (await listLocalDir(dir, false)).entries, request.signal);
+      if (!request.signal.aborted) res.json(result);
+    } catch (err) {
+      if (!request.signal.aborted) res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/files/rename', async (req, res) => {
+    const { path: filePath, name, sshId } = req.body;
+    if (typeof filePath !== 'string') return res.status(400).json({ error: 'Missing path.' });
+    try {
+      const result = sshId
+        ? await renameSshEntry(String(sshId), filePath, name)
+        : await renameLocalEntry(filePath, name);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
   app.get('/api/files/raw', (req, res) => {
     const { path: filePath } = req.query;
     if (!filePath) return res.status(400).json({ error: 'Missing path' });
@@ -404,12 +439,15 @@ async function startServer() {
         }
         return res.json({ ports: ports.sort((a, b) => a.port - b.port) });
       } catch {
-        return res.json({ ports: [] });
+        return res.status(503).json({ error: 'Could not read SSH host ports.' });
       }
     }
 
-    execFile('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], (err, stdout) => {
-      if (err) return res.json({ ports: [] });
+    execFile('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], (err, stdout, stderr) => {
+      if (err) {
+        if (err.code === 1 && !stdout && !stderr) return res.json({ ports: [] });
+        return res.status(503).json({ error: 'Could not read local ports.' });
+      }
       const seen = new Set();
       const ports = [];
       for (const line of stdout.split('\n').slice(1)) {
@@ -431,18 +469,12 @@ async function startServer() {
     });
   });
 
-  app.get('/api/network/devices', (_req, res) => {
-    execFile('arp', ['-a'], (err, stdout) => {
-      if (err) return res.json({ devices: [] });
-      const devices = [];
-      for (const line of stdout.split('\n')) {
-        const m = line.match(/^(\S+)\s+\((\d+\.\d+\.\d+\.\d+)\)\s+at\s+(\S+)/);
-        if (m && m[3] !== '(incomplete)') {
-          devices.push({ name: m[1] === '?' ? 'Unknown Device' : m[1], ip: m[2], mac: m[3] });
-        }
-      }
-      res.json({ devices });
-    });
+  app.get('/api/network/devices', async (_req, res) => {
+    try {
+      res.json({ devices: await listLanDevices() });
+    } catch {
+      res.status(503).json({ error: 'Could not read local network devices.' });
+    }
   });
 
   app.get('/api/network/scan', async (req, res) => {
@@ -641,6 +673,7 @@ async function startServer() {
   app.use(express.static(staticDir));
 
   const server = http.createServer(app);
+  server.once('close', () => { void mongoWorkspace.close(); });
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {

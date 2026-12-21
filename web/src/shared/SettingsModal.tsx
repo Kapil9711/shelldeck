@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
 import { Download, Settings, Upload, X } from 'lucide-react';
+import { MongoWorkspaceSettings } from './MongoWorkspaceSettings';
+import { EXPLORER_HIDDEN_KEY, EXPLORER_SORT_KEY, normalizeExplorerSort } from '@/features/files/explorerPreferences';
 
 export interface AppearancePrefs {
   fontFamily: string;
@@ -19,21 +20,18 @@ export const DEFAULT_PREFS: AppearancePrefs = {
 
 interface SettingsModalProps {
   open: boolean;
+  token: string;
   prefs: AppearancePrefs;
   onChangePrefs: (next: AppearancePrefs) => void;
   onClose: () => void;
   onImported: () => void;
 }
 
-export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported }: SettingsModalProps) {
-  const [localPrefs, setLocalPrefs] = useState<AppearancePrefs>(prefs);
-
+export function SettingsModal({ open, token, prefs, onChangePrefs, onClose, onImported }: SettingsModalProps) {
   if (!open) return null;
 
   const updatePref = <K extends keyof AppearancePrefs>(key: K, val: AppearancePrefs[K]) => {
-    const next = { ...localPrefs, [key]: val };
-    setLocalPrefs(next);
-    onChangePrefs(next);
+    onChangePrefs({ ...prefs, [key]: val });
   };
 
   const handleExport = () => {
@@ -41,7 +39,8 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
       version: 1,
       exportedAt: new Date().toISOString(),
       workspaces: localStorage.getItem('shelldeck:workspaces'),
-      showHidden: localStorage.getItem('shelldeck:showHidden'),
+      showHidden: localStorage.getItem(EXPLORER_HIDDEN_KEY),
+      fileSort: normalizeExplorerSort(localStorage.getItem(EXPLORER_SORT_KEY)),
       prefs: localStorage.getItem('shelldeck:prefs'),
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -61,8 +60,9 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
       const data = JSON.parse(text);
       if (data.workspaces) localStorage.setItem('shelldeck:workspaces', data.workspaces);
       if (data.showHidden !== undefined && data.showHidden !== null) {
-        localStorage.setItem('shelldeck:showHidden', String(data.showHidden));
+        localStorage.setItem(EXPLORER_HIDDEN_KEY, String(data.showHidden));
       }
+      if (data.fileSort != null) localStorage.setItem(EXPLORER_SORT_KEY, normalizeExplorerSort(data.fileSort));
       if (data.prefs) localStorage.setItem('shelldeck:prefs', data.prefs);
       onImported();
       onClose();
@@ -104,7 +104,9 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
     >
       <div
         style={{
-          width: 420,
+          width: 'min(420px, calc(100vw - 24px))',
+          maxHeight: 'calc(100vh - 24px)',
+          overflowY: 'auto',
           background: 'var(--bg-panel)',
           border: '1px solid var(--border)',
           borderRadius: 10,
@@ -127,7 +129,7 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
           <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: 0.4 }}>APPEARANCE</div>
           <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 10, alignItems: 'center', fontSize: 12.5 }}>
           <span style={{ color: 'var(--text-muted)' }}>Font Family</span>
-          <select value={localPrefs.fontFamily} onChange={(e) => updatePref('fontFamily', e.target.value)} style={selectStyle}>
+          <select value={prefs.fontFamily} onChange={(e) => updatePref('fontFamily', e.target.value)} style={selectStyle}>
             <option value='"JetBrains Mono", "SF Mono", Menlo, monospace'>JetBrains Mono</option>
             <option value='"SF Mono", Menlo, monospace'>SF Mono</option>
             <option value='"Fira Code", monospace'>Fira Code</option>
@@ -138,7 +140,7 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
           </select>
 
           <span style={{ color: 'var(--text-muted)' }}>Theme</span>
-          <select value={localPrefs.theme} onChange={(e) => updatePref('theme', e.target.value as AppearancePrefs['theme'])} style={selectStyle}>
+          <select value={prefs.theme} onChange={(e) => updatePref('theme', e.target.value as AppearancePrefs['theme'])} style={selectStyle}>
             <option value="wave">Wave Dark</option>
             <option value="midnight">Midnight Black</option>
             <option value="dracula">Dracula</option>
@@ -159,7 +161,7 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
                   height: 22,
                   borderRadius: '50%',
                   background: c,
-                  border: localPrefs.accent === c ? '2px solid #ffffff' : '2px solid transparent',
+                  border: prefs.accent === c ? '2px solid #ffffff' : '2px solid transparent',
                   cursor: 'pointer',
                 }}
               />
@@ -167,12 +169,14 @@ export function SettingsModal({ open, prefs, onChangePrefs, onClose, onImported 
           </div>
 
           <span style={{ color: 'var(--text-muted)' }}>File Icons</span>
-          <select value={localPrefs.iconPack} onChange={(e) => updatePref('iconPack', e.target.value as AppearancePrefs['iconPack'])} style={selectStyle}>
+          <select value={prefs.iconPack} onChange={(e) => updatePref('iconPack', e.target.value as AppearancePrefs['iconPack'])} style={selectStyle}>
             <option value="material">Material (Colorful Badges)</option>
             <option value="minimal">Minimal (Outline)</option>
           </select>
           </div>
         </div>
+
+        <MongoWorkspaceSettings token={token} onRestored={onImported} />
 
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10, display: 'flex', gap: 8 }}>
           <button
