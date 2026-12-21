@@ -13,7 +13,7 @@ const { WebSocketServer } = require('ws');
 const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
 const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc, renameLocalEntry, searchFiles } = require('./features/files/fileService');
-const { connectSsh, attachSshShell, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
+const { connectSsh, attachSshShell, setSudoPassword, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
 const {
   getGitStatus,
   stageFile,
@@ -237,20 +237,27 @@ async function startServer() {
     }
   });
 
+  function sendFileError(res, err) {
+    if (err && err.code === 'SUDO_PASSWORD_REQUIRED') {
+      return res.status(403).json({ error: err.message, code: err.code });
+    }
+    return res.status(400).json({ error: err.message });
+  }
+
   app.get('/api/files', async (req, res) => {
     try {
-      const { path: targetPath, sshId } = req.query;
+      const { path: targetPath, sshId, sudo } = req.query;
       const data = sshId
-        ? await listSshDir(String(sshId), targetPath ? String(targetPath) : '/')
+        ? await listSshDir(String(sshId), targetPath ? String(targetPath) : '/', sudo === 'true')
         : await listLocalDir(targetPath ? String(targetPath) : undefined);
       res.json(data);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendFileError(res, err);
     }
   });
 
   app.get('/api/files/search', async (req, res) => {
-    const { path: root, q, sshId, hidden } = req.query;
+    const { path: root, q, sshId, hidden, sudo } = req.query;
     if (typeof root !== 'string' || !root || typeof q !== 'string' || !q.trim()) {
       return res.status(400).json({ error: 'A folder and file name are required.' });
     }
@@ -259,24 +266,24 @@ async function startServer() {
     try {
       const showHidden = hidden === 'true';
       const result = sshId
-        ? await searchSshFiles(String(sshId), root, q, showHidden, request.signal)
+        ? await searchSshFiles(String(sshId), root, q, showHidden, request.signal, sudo === 'true')
         : await searchFiles(root, q, showHidden, async (dir) => (await listLocalDir(dir, false)).entries, request.signal);
       if (!request.signal.aborted) res.json(result);
     } catch (err) {
-      if (!request.signal.aborted) res.status(400).json({ error: err.message });
+      if (!request.signal.aborted) sendFileError(res, err);
     }
   });
 
   app.post('/api/files/rename', async (req, res) => {
-    const { path: filePath, name, sshId } = req.body;
+    const { path: filePath, name, sshId, sudo } = req.body;
     if (typeof filePath !== 'string') return res.status(400).json({ error: 'Missing path.' });
     try {
       const result = sshId
-        ? await renameSshEntry(String(sshId), filePath, name)
+        ? await renameSshEntry(String(sshId), filePath, name, Boolean(sudo))
         : await renameLocalEntry(filePath, name);
       res.json(result);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendFileError(res, err);
     }
   });
 
@@ -343,14 +350,14 @@ async function startServer() {
 
   app.get('/api/files/preview', async (req, res) => {
     try {
-      const { path: filePath, sshId } = req.query;
+      const { path: filePath, sshId, sudo } = req.query;
       if (!filePath) return res.status(400).json({ error: 'Missing path' });
       const data = sshId
-        ? await readSshPreview(String(sshId), String(filePath))
+        ? await readSshPreview(String(sshId), String(filePath), sudo === 'true')
         : await readLocalPreview(String(filePath));
       res.json(data);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendFileError(res, err);
     }
   });
 
@@ -362,24 +369,24 @@ async function startServer() {
 
   app.post('/api/files/write', async (req, res) => {
     try {
-      const { path: filePath, content, sshId } = req.body;
+      const { path: filePath, content, sshId, sudo } = req.body;
       if (!filePath) return res.status(400).json({ error: 'Missing path' });
       const data = sshId
-        ? await writeSshFile(String(sshId), String(filePath), String(content ?? ''))
+        ? await writeSshFile(String(sshId), String(filePath), String(content ?? ''), Boolean(sudo))
         : await writeLocalFile(String(filePath), String(content ?? ''));
       res.json(data);
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendFileError(res, err);
     }
   });
 
   app.post('/api/files/create', async (req, res) => {
     try {
-      const { parentPath, name, isDirectory, sshId } = req.body;
+      const { parentPath, name, isDirectory, sshId, sudo } = req.body;
       if (!parentPath || !name) return res.status(400).json({ error: 'Missing parentPath or name' });
       if (sshId) {
         const target = path.posix.join(String(parentPath), String(name));
-        res.json(await createSshEntry(String(sshId), target, Boolean(isDirectory)));
+        res.json(await createSshEntry(String(sshId), target, Boolean(isDirectory), Boolean(sudo)));
       } else {
         const target = path.join(path.resolve(String(parentPath)), String(name));
         if (isDirectory) await fs.promises.mkdir(target, { recursive: true });
@@ -387,7 +394,7 @@ async function startServer() {
         res.json({ ok: true, path: target });
       }
     } catch (err) {
-      res.status(400).json({ error: err.message });
+      sendFileError(res, err);
     }
   });
 
@@ -408,6 +415,19 @@ async function startServer() {
         await saveProfile(req.body);
       }
       res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.post('/api/ssh/sudo-password', (req, res) => {
+    try {
+      const { sshId, password } = req.body || {};
+      if (!sshId || typeof password !== 'string') {
+        return res.status(400).json({ error: 'Missing sshId or password' });
+      }
+      setSudoPassword(String(sshId), password);
+      res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err.message });
     }

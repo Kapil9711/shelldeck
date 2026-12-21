@@ -534,10 +534,13 @@ export default function HomePage() {
     setActiveBlock(id);
   };
 
-  const openFilePreview = async (filePath: string) => {
+  const openFilePreview = async (filePath: string, sudo = false) => {
     if (!token) return;
     const params = new URLSearchParams({ token, path: filePath });
-    if (activeTab.sshSession) params.set('sshId', activeTab.sshSession.id);
+    if (activeTab.sshSession) {
+      params.set('sshId', activeTab.sshSession.id);
+      if (sudo) params.set('sudo', 'true');
+    }
     const res = await fetch(`/api/files/preview?${params.toString()}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Could not open the file.');

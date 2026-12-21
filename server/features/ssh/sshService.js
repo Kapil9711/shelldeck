@@ -5,6 +5,7 @@ const os = require('os');
 const path = require('path');
 const { Client } = require('ssh2');
 const { renameDestination, searchFiles } = require('../files/fileService');
+const { shellQuote, isSudoPasswordError, parseLsOutput } = require('./sshSudoHelpers');
 
 const sshSessions = new Map();
 const PROFILES_PATH = path.join(os.homedir(), '.shelldeck', 'profiles.json');
@@ -163,8 +164,69 @@ function readSftpEntries(sftp, dir, forSearch = false) {
   });
 }
 
-/** Lists a remote directory over SFTP and rejects if the session or path is unavailable. */
-function listSshDir(sessionId, targetPath = '/') {
+/**
+ * Stores a sudo password in memory for the active SSH session.
+ * @param {string} sessionId
+ * @param {string} password
+ */
+function setSudoPassword(sessionId, password) {
+  const session = sshSessions.get(sessionId);
+  if (!session) throw new Error('SSH session not found');
+  session.sudoPassword = String(password || '');
+}
+
+/**
+ * Executes a shell command on the remote host using sudo.
+ * Uses `sudo -S -p ""` when a sudo password is cached, or `sudo -n` otherwise.
+ * @param {string} sessionId
+ * @param {string} rawCommand
+ * @param {string|null} [stdinData]
+ * @returns {Promise<string>}
+ */
+function runSudoCommand(sessionId, rawCommand, stdinData = null) {
+  const session = sshSessions.get(sessionId);
+  if (!session) return Promise.reject(new Error('SSH session not found'));
+
+  const hasPassword = Boolean(session.sudoPassword);
+  const sudoCmd = hasPassword
+    ? `sudo -S -p "" sh -c ${shellQuote(rawCommand)}`
+    : `sudo -n sh -c ${shellQuote(rawCommand)}`;
+
+  return new Promise((resolve, reject) => {
+    session.conn.exec(sudoCmd, (err, stream) => {
+      if (err) return reject(err);
+      let stdout = '';
+      let stderr = '';
+      stream.on('data', (d) => { stdout += d.toString('utf8'); });
+      stream.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
+      stream.on('close', (code) => {
+        if (code === 0) return resolve(stdout);
+        if (isSudoPasswordError(stderr)) {
+          if (hasPassword) delete session.sudoPassword;
+          const authErr = new Error('Sudo password required or incorrect');
+          authErr.code = 'SUDO_PASSWORD_REQUIRED';
+          return reject(authErr);
+        }
+        reject(new Error(stderr.trim() || `Sudo command exited with code ${code}`));
+      });
+
+      if (hasPassword) stream.write(`${session.sudoPassword}\n`);
+      if (stdinData !== null) stream.write(String(stdinData));
+      stream.end();
+    });
+  });
+}
+
+/** Lists a remote directory over SFTP (or sudo ls) and rejects if the session or path is unavailable. */
+async function listSshDir(sessionId, targetPath = '/', useSudo = false) {
+  if (useSudo) {
+    const requested = targetPath || '/';
+    const dir = path.posix.isAbsolute(requested)
+      ? path.posix.normalize(requested)
+      : (await runSudoCommand(sessionId, `cd ${shellQuote(requested)} && pwd`)).trim() || '/';
+    const stdout = await runSudoCommand(sessionId, `ls -la ${shellQuote(dir)}`);
+    return { path: dir, parent: path.posix.dirname(dir), entries: parseLsOutput(dir, stdout) };
+  }
   return withSftp(sessionId, async (sftp) => {
     const requested = targetPath || '/';
     const dir = path.posix.isAbsolute(requested) ? path.posix.normalize(requested) :
@@ -177,17 +239,24 @@ function listSshDir(sessionId, targetPath = '/') {
   });
 }
 
-/** Searches a remote folder over one SFTP channel for the active SSH session. */
-function searchSshFiles(sessionId, root, query, showHidden, signal) {
+/** Searches a remote folder over one SFTP channel (or sudo) for the active SSH session. */
+function searchSshFiles(sessionId, root, query, showHidden, signal, useSudo = false) {
+  if (useSudo) {
+    return searchFiles(root, query, showHidden, async (dir) => (await listSshDir(sessionId, dir, true)).entries, signal);
+  }
   return withSftp(sessionId, (sftp) =>
     searchFiles(root, query, showHidden, (dir) => readSftpEntries(sftp, dir, true), signal)
   );
 }
 
-/** Renames a sibling through standard SFTP rename, which rejects an existing destination. */
-function renameSshEntry(sessionId, filePath, name) {
+/** Renames a sibling through standard SFTP rename (or sudo mv), which rejects an existing destination. */
+async function renameSshEntry(sessionId, filePath, name, useSudo = false) {
   const destination = renameDestination(filePath, name, path.posix);
-  if (destination === filePath) return Promise.resolve({ path: destination });
+  if (destination === filePath) return { path: destination };
+  if (useSudo) {
+    await runSudoCommand(sessionId, `[ ! -e ${shellQuote(destination)} ] && mv ${shellQuote(filePath)} ${shellQuote(destination)}`);
+    return { path: destination };
+  }
   return withSftp(sessionId, (sftp) => new Promise((resolve, reject) => {
     sftp.rename(filePath, destination, (err) => err ? reject(err) : resolve({ path: destination }));
   }));
@@ -214,7 +283,7 @@ function execSshCommand(sessionId, command) {
   });
 }
 
-async function readSshPreview(sessionId, filePath) {
+async function readSshPreview(sessionId, filePath, useSudo = false) {
   const session = sshSessions.get(sessionId);
   if (!session) return Promise.reject(new Error('SSH session not found'));
 
@@ -222,6 +291,17 @@ async function readSshPreview(sessionId, filePath) {
   if (target.startsWith('~/')) {
     const home = (await execSshCommand(sessionId, 'echo $HOME')).trim() || '/root';
     target = path.posix.join(home, target.slice(2));
+  }
+
+  if (useSudo) {
+    const content = await runSudoCommand(sessionId, `cat ${shellQuote(target)}`);
+    return {
+      path: target,
+      name: path.posix.basename(target),
+      kind: 'text',
+      ext: path.posix.extname(target).toLowerCase(),
+      content,
+    };
   }
 
   return new Promise((resolve, reject) => {
@@ -242,9 +322,21 @@ async function readSshPreview(sessionId, filePath) {
   });
 }
 
-function writeSshFile(sessionId, filePath, content) {
+async function writeSshFile(sessionId, filePath, content, useSudo = false) {
   const session = sshSessions.get(sessionId);
   if (!session) return Promise.reject(new Error('SSH session not found'));
+
+  const text = String(content ?? '');
+  if (useSudo) {
+    await runSudoCommand(sessionId, `cat > ${shellQuote(filePath)}`, text);
+    return {
+      path: filePath,
+      name: path.posix.basename(filePath),
+      kind: 'text',
+      ext: path.posix.extname(filePath).toLowerCase(),
+      content: text,
+    };
+  }
 
   return new Promise((resolve, reject) => {
     session.conn.sftp((err, sftp) => {
@@ -264,9 +356,15 @@ function writeSshFile(sessionId, filePath, content) {
   });
 }
 
-function createSshEntry(sessionId, targetPath, isDirectory) {
+async function createSshEntry(sessionId, targetPath, isDirectory, useSudo = false) {
   const session = sshSessions.get(sessionId);
   if (!session) return Promise.reject(new Error('SSH session not found'));
+
+  if (useSudo) {
+    const cmd = isDirectory ? `mkdir -p ${shellQuote(targetPath)}` : `touch ${shellQuote(targetPath)}`;
+    await runSudoCommand(sessionId, cmd);
+    return { ok: true, path: targetPath };
+  }
 
   return new Promise((resolve, reject) => {
     session.conn.sftp((err, sftp) => {
@@ -285,6 +383,7 @@ function createSshEntry(sessionId, targetPath, isDirectory) {
 module.exports = {
   connectSsh,
   attachSshShell,
+  setSudoPassword,
   listSshDir,
   searchSshFiles,
   renameSshEntry,

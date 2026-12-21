@@ -10,6 +10,7 @@ import {
   FilePlus,
   FolderPlus,
   Search,
+  Shield,
 } from 'lucide-react';
 import { getFileIcon } from './fileIcons';
 import { FileActionsMenu, FindFileDialog, RenameFileDialog, relativeFilePath } from './FileExplorerActions';
@@ -29,7 +30,7 @@ interface FileExplorerProps {
   mode?: 'browser' | 'tree';
   findRequested?: boolean;
   onFindHandled?: () => void;
-  onSelectFile: (filePath: string) => void | Promise<void>;
+  onSelectFile: (filePath: string, sudo?: boolean) => void | Promise<void>;
   onPathChange?: (path: string) => void;
   onFocus?: () => void;
 }
@@ -56,16 +57,26 @@ export function FileExplorer({
   const [searchOpen, setSearchOpen] = useState(false);
   const [renameEntry, setRenameEntry] = useState<FileEntry | null>(null);
   const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number; anchor: HTMLButtonElement } | null>(null);
+  const [useSudo, setUseSudo] = useState(false);
+  const [sudoPrompt, setSudoPrompt] = useState<{ password: string; error: string; retry: () => Promise<void> } | null>(null);
   const dismissMenu = useCallback(() => setMenu(null), []);
 
-  const loadDir = async (target?: string) => {
+  const loadDir = async (target?: string, sudoOverride?: boolean) => {
+    const activeSudo = sudoOverride ?? useSudo;
     try {
       setError('');
       const params = new URLSearchParams({ token });
       if (target) params.set('path', target);
-      if (sshId) params.set('sshId', sshId);
+      if (sshId) {
+        params.set('sshId', sshId);
+        if (activeSudo) params.set('sudo', 'true');
+      }
       const res = await fetch(`/api/files?${params.toString()}`);
       const data = await res.json();
+      if (res.status === 403 && data.code === 'SUDO_PASSWORD_REQUIRED') {
+        setSudoPrompt({ password: '', error: '', retry: () => loadDir(target, activeSudo) });
+        return;
+      }
       if (!res.ok) throw new Error(data.error || 'Failed to load directory');
       setCurrentPath(data.path);
       setParentPath(data.parent);
@@ -82,7 +93,9 @@ export function FileExplorer({
       setMenu(null);
       setSearchOpen(false);
       setRenameEntry(null);
-      loadDir(mode === 'tree' ? initialPath : initialPath || (sshId ? '/' : undefined));
+      setUseSudo(false);
+      setSudoPrompt(null);
+      loadDir(mode === 'tree' ? initialPath : initialPath || (sshId ? '/' : undefined), false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, sshId, initialPath, mode]);
@@ -285,6 +298,32 @@ export function FileExplorer({
         >
           <Search size={12} />
         </button>
+        {sshId && (
+          <button
+            onClick={() => {
+              const next = !useSudo;
+              setUseSudo(next);
+              loadDir(currentPath || '/', next);
+            }}
+            aria-label="Toggle sudo mode"
+            title={useSudo ? 'Sudo mode enabled (click to disable)' : 'Open with sudo'}
+            style={{
+              background: useSudo ? 'rgba(248, 81, 73, 0.16)' : 'var(--bg-elevated)',
+              border: `1px solid ${useSudo ? 'rgba(248, 81, 73, 0.5)' : 'var(--border)'}`,
+              color: useSudo ? '#f85149' : 'var(--text-muted)',
+              borderRadius: 4,
+              padding: '3px 6px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              fontSize: 11,
+            }}
+          >
+            <Shield size={11} />
+            sudo
+          </button>
+        )}
         <button
           onClick={() => setCreating({ isDirectory: false, name: '' })}
           title="New File"
@@ -437,8 +476,109 @@ export function FileExplorer({
         sshId={sshId}
         showHidden={showHidden}
         onClose={() => setSearchOpen(false)}
-        onOpen={onSelectFile}
+        onOpen={(filePath) => onSelectFile(filePath, useSudo)}
       />}
+      {sudoPrompt && (
+        <div
+          role="dialog"
+          aria-label="Sudo password required"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 100,
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!sshId) return;
+              const res = await fetch(`/api/ssh/sudo-password?token=${encodeURIComponent(token)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sshId, password: sudoPrompt.password }),
+              });
+              if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                setSudoPrompt({ ...sudoPrompt, error: data.error || 'Failed to set sudo password' });
+                return;
+              }
+              const retry = sudoPrompt.retry;
+              setSudoPrompt(null);
+              await retry();
+            }}
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              padding: 16,
+              width: 320,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+              Sudo Password Required
+            </div>
+            <input
+              type="password"
+              autoFocus
+              value={sudoPrompt.password}
+              onChange={(e) => setSudoPrompt({ ...sudoPrompt, password: e.target.value, error: '' })}
+              placeholder="Enter sudo password"
+              style={{
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                borderRadius: 4,
+                padding: '6px 8px',
+                color: 'var(--text-primary)',
+                fontSize: 12,
+              }}
+            />
+            {sudoPrompt.error && (
+              <div style={{ fontSize: 11, color: '#f85149' }}>{sudoPrompt.error}</div>
+            )}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSudoPrompt(null);
+                  setUseSudo(false);
+                }}
+                style={{
+                  background: 'var(--bg-elevated)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 4,
+                  padding: '5px 10px',
+                  color: 'var(--text-muted)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  background: 'var(--accent-blue)',
+                  border: 'none',
+                  borderRadius: 4,
+                  padding: '5px 10px',
+                  color: '#fff',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Unlock
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
