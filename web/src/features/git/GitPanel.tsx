@@ -11,6 +11,7 @@ interface GitFile {
 interface GitStatus {
   isRepo: boolean;
   branch: string;
+  conflicts?: GitFile[];
   staged: GitFile[];
   unstaged: GitFile[];
 }
@@ -285,6 +286,43 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
           <div style={{ flex: 1, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 12 }}>
             {showCommitBox && (
               <>
+                {status.conflicts && status.conflicts.length > 0 && (
+                  <div style={{ paddingBottom: 6, borderBottom: '1px solid var(--border)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--danger)', fontWeight: 600, marginBottom: 4 }}>
+                      MERGE CONFLICTS ({status.conflicts.length})
+                    </div>
+                    {status.conflicts.map((f) => (
+                      <div
+                        key={`c-${f.path}`}
+                        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '3px 4px', gap: 6 }}
+                      >
+                        <span
+                          onClick={() => (onOpenFile ? onOpenFile(`${cwd}/${f.path}`) : openDiff(f.path, false))}
+                          title="Resolve conflict in editor"
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            flex: 1,
+                            color: 'var(--danger)',
+                          }}
+                        >
+                          <span style={{ fontWeight: 600, marginRight: 6 }}>{f.status}</span>
+                          {f.path}
+                        </span>
+                        <button
+                          onClick={() => postGit('/api/git/stage', { filePath: f.path })}
+                          title="Mark as resolved (stage file)"
+                          style={{ background: 'transparent', border: 'none', color: 'var(--accent)', cursor: 'pointer', display: 'flex' }}
+                        >
+                          <Check size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 <div style={{ paddingBottom: 6 }}>
               <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600, marginBottom: 4 }}>
                 STAGED ({status.staged.length})

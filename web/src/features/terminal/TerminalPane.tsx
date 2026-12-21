@@ -153,10 +153,21 @@ export function TerminalPane({ token, termId, sshId, dockerId, initialCwd }: Ter
       }
     });
 
+    let wasHidden = false;
     const onResize = () => {
       const el = containerRef.current;
-      if (!el || el.clientWidth === 0 || el.clientHeight === 0) return;
+      if (!el || el.clientWidth === 0 || el.clientHeight === 0) {
+        wasHidden = true;
+        return;
+      }
+      const buf = term.buffer.active;
+      const wasAtBottom = buf.viewportY >= buf.baseY - 1;
       fitAddon.fit();
+      if (wasHidden || wasAtBottom) {
+        wasHidden = false;
+        // Wait one frame so xterm updates its internal scroll height after fit().
+        requestAnimationFrame(() => term.scrollToBottom());
+      }
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));

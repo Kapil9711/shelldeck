@@ -1,21 +1,45 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 
-export function BrowserPanel() {
-  const [inputUrl, setInputUrl] = useState('');
-  const [activeUrl, setActiveUrl] = useState('');
+export interface BrowserPanelProps {
+  url?: string;
+  onUrlChange?: (url: string) => void;
+}
+
+/**
+ * Normalize a user-entered browser URL by adding https:// when no http(s) scheme is present.
+ * Returns an empty string for blank input.
+ */
+export function normalizeBrowserUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+/**
+ * Embedded browser panel with a URL bar and reload button.
+ * Controlled optionally by `url` and `onUrlChange` so the active URL persists across reloads and restarts.
+ */
+export function BrowserPanel({ url = '', onUrlChange }: BrowserPanelProps) {
+  const [inputUrl, setInputUrl] = useState(url);
+  const [activeUrl, setActiveUrl] = useState(url);
   const [reloadKey, setReloadKey] = useState(0);
+
+  useEffect(() => {
+    setInputUrl(url);
+    setActiveUrl(url);
+  }, [url]);
 
   const handleGo = (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmed = inputUrl.trim();
-    if (!trimmed) return;
-    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const normalized = normalizeBrowserUrl(inputUrl);
+    if (!normalized) return;
     setInputUrl(normalized);
     setActiveUrl(normalized);
     setReloadKey((k) => k + 1);
+    onUrlChange?.(normalized);
   };
 
   return (

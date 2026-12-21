@@ -34,7 +34,20 @@ interface FileExplorerPane {
 
 type TermNode =
   | { type: 'leaf'; id: string }
-  | { type: 'split'; direction: 'horizontal' | 'vertical'; children: [TermNode, TermNode] };
+  | { type: 'split'; direction: 'horizontal' | 'vertical'; ratio?: number; children: [TermNode, TermNode] };
+
+function updateTermSplitRatio(node: TermNode, path: string, ratio: number): TermNode {
+  if (node.type !== 'split') return node;
+  if (!path) {
+    return { ...node, ratio };
+  }
+  const [head, ...rest] = path.split('.');
+  const nextPath = rest.join('.');
+  if (head === '0') {
+    return { ...node, children: [updateTermSplitRatio(node.children[0], nextPath, ratio), node.children[1]] };
+  }
+  return { ...node, children: [node.children[0], updateTermSplitRatio(node.children[1], nextPath, ratio)] };
+}
 
 function splitTermNode(node: TermNode, targetId: string, newId: string, direction: 'horizontal' | 'vertical'): TermNode {
   if (node.type === 'leaf') {
@@ -86,6 +99,7 @@ interface TabState extends WorkspaceTab {
   showContext: boolean;
   showRules: boolean;
   showBrowser: boolean;
+  browserUrl?: string;
   showProcesses: boolean;
   showNetwork: boolean;
   scriptsTermId: string | null;
@@ -143,6 +157,7 @@ export default function HomePage() {
   const [hydrated, setHydrated] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [paneOrder, setPaneOrder] = useState<Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>>([
+    'scripts',
     'terminal',
     'preview',
     'files',
@@ -151,7 +166,6 @@ export default function HomePage() {
     'rules',
     'browser',
     'processes',
-    'scripts',
     'system',
   ]);
   const dragPaneRef = useRef<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system' | null>(null);
@@ -269,6 +283,7 @@ export default function HomePage() {
           if (typeof data.previewWidth === 'number') setPreviewWidth(data.previewWidth);
           if (typeof data.gitWidth === 'number') setGitWidth(data.gitWidth);
           if (typeof data.contextWidth === 'number') setContextWidth(data.contextWidth);
+          if (typeof data.browserWidth === 'number') setBrowserWidth(data.browserWidth);
           if (typeof data.systemWidth === 'number') setSystemWidth(data.systemWidth);
           setHydrated(true);
           return;
@@ -315,6 +330,7 @@ export default function HomePage() {
         previewWidth,
         gitWidth,
         contextWidth,
+        browserWidth,
         systemWidth,
       };
       const updated = workspaces.some((w) => w.id === activeWorkspaceId)
@@ -327,7 +343,7 @@ export default function HomePage() {
     } catch {
       // Ignore quota errors
     }
-  }, [hydrated, activeWorkspaceId, workspaces, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, systemWidth]);
+  }, [hydrated, activeWorkspaceId, workspaces, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, browserWidth, systemWidth]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -636,8 +652,40 @@ export default function HomePage() {
                   return paneOrder.map((paneType) => {
             if (paneType === 'terminal' && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'terminal')) {
               const totalLeaves = countTermLeaves(activeTab.termTree);
-              const renderTermNode = (node: TermNode): React.ReactNode => {
+              const renderTermNode = (node: TermNode, path = ''): React.ReactNode => {
                 if (node.type === 'split') {
+                  const isVertical = node.direction === 'vertical';
+                  const ratio = typeof node.ratio === 'number' ? Math.max(0.15, Math.min(0.85, node.ratio)) : 0.5;
+                  const startSplitDrag = (e: React.MouseEvent<HTMLDivElement>) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const container = e.currentTarget.parentElement;
+                    if (!container) return;
+                    const rect = container.getBoundingClientRect();
+                    const size = isVertical ? rect.height : rect.width;
+                    if (size <= 0) return;
+                    setIsDragging(true);
+                    document.body.style.cursor = isVertical ? 'row-resize' : 'col-resize';
+                    const onMove = (ev: MouseEvent) => {
+                      const pos = isVertical ? ev.clientY - rect.top : ev.clientX - rect.left;
+                      const nextRatio = Math.max(0.15, Math.min(0.85, pos / size));
+                      setTabs((prev) =>
+                        prev.map((t) =>
+                          t.id === activeTab.id
+                            ? { ...t, termTree: updateTermSplitRatio(t.termTree, path, nextRatio) }
+                            : t
+                        )
+                      );
+                    };
+                    const onUp = () => {
+                      setIsDragging(false);
+                      document.body.style.cursor = '';
+                      window.removeEventListener('mousemove', onMove);
+                      window.removeEventListener('mouseup', onUp);
+                    };
+                    window.addEventListener('mousemove', onMove);
+                    window.addEventListener('mouseup', onUp);
+                  };
                   return (
                     <div
                       style={{
@@ -645,13 +693,28 @@ export default function HomePage() {
                         minWidth: 100,
                         minHeight: 80,
                         height: '100%',
+                        width: '100%',
                         display: 'flex',
-                        flexDirection: node.direction === 'vertical' ? 'column' : 'row',
-                        gap: 6,
+                        flexDirection: isVertical ? 'column' : 'row',
                       }}
                     >
-                      {renderTermNode(node.children[0])}
-                      {renderTermNode(node.children[1])}
+                      <div style={{ flex: ratio, minWidth: 100, minHeight: 80, display: 'flex', overflow: 'hidden' }}>
+                        {renderTermNode(node.children[0], path ? `${path}.0` : '0')}
+                      </div>
+                      <div
+                        onMouseDown={startSplitDrag}
+                        title={isVertical ? 'Drag to resize height' : 'Drag to resize width'}
+                        style={{
+                          width: isVertical ? '100%' : 6,
+                          height: isVertical ? 6 : '100%',
+                          flexShrink: 0,
+                          cursor: isVertical ? 'row-resize' : 'col-resize',
+                          background: 'transparent',
+                        }}
+                      />
+                      <div style={{ flex: 1 - ratio, minWidth: 100, minHeight: 80, display: 'flex', overflow: 'hidden' }}>
+                        {renderTermNode(node.children[1], path ? `${path}.1` : '1')}
+                      </div>
                     </div>
                   );
                 }
@@ -702,6 +765,7 @@ export default function HomePage() {
                           {termMeta[termId]?.hasPackageJson && (
                             <button
                               onClick={() => {
+                                setPaneOrder((prev) => ['scripts', ...prev.filter((p) => p !== 'scripts')]);
                                 updateActiveTab({ scriptsTermId: termId, maximizedBlock: null });
                                 setActiveBlock('scripts');
                               }}
@@ -1177,7 +1241,10 @@ export default function HomePage() {
                         })
                       }
                     >
-                      <BrowserPanel />
+                      <BrowserPanel
+                        url={activeTab.browserUrl}
+                        onUrlChange={(url) => updateActiveTab({ browserUrl: url })}
+                      />
                     </BlockFrame>
                   </div>
                   {!isMax && isLeft && (
@@ -1708,12 +1775,12 @@ export default function HomePage() {
         >
           <div
             style={{
-              width: 800,
-              height: '85vh',
+              width: 'min(1100px, 92vw)',
+              height: '90vh',
               minWidth: 360,
               minHeight: 300,
-              maxWidth: '95vw',
-              maxHeight: '95vh',
+              maxWidth: '96vw',
+              maxHeight: '96vh',
               resize: 'both',
               background: 'var(--bg-panel)',
               border: '1px solid var(--border)',

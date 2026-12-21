@@ -14,16 +14,24 @@ function runGit(cwd, args) {
   });
 }
 
+/**
+ * Returns true when a git porcelain v1 XY status pair represents a merge conflict.
+ */
+function isConflictStatus(x, y) {
+  return x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D');
+}
+
 async function getGitStatus(cwd) {
   try {
     await runGit(cwd, ['rev-parse', '--is-inside-work-tree']);
   } catch {
-    return { isRepo: false, branch: '', staged: [], unstaged: [] };
+    return { isRepo: false, branch: '', conflicts: [], staged: [], unstaged: [] };
   }
 
   const out = await runGit(cwd, ['status', '--porcelain=v1', '-b']);
   const lines = out.split('\n').filter(Boolean);
   let branch = '';
+  const conflicts = [];
   const staged = [];
   const unstaged = [];
 
@@ -35,6 +43,10 @@ async function getGitStatus(cwd) {
     const x = line[0];
     const y = line[1];
     const filePath = line.slice(3).trim();
+    if (isConflictStatus(x, y)) {
+      conflicts.push({ path: filePath, status: `${x}${y}` });
+      continue;
+    }
     if (x !== ' ' && x !== '?') {
       staged.push({ path: filePath, status: x });
     }
@@ -43,7 +55,7 @@ async function getGitStatus(cwd) {
     }
   }
 
-  return { isRepo: true, branch, staged, unstaged };
+  return { isRepo: true, branch, conflicts, staged, unstaged };
 }
 
 function stageFile(cwd, filePath) {
@@ -127,6 +139,7 @@ function deleteBranch(cwd, name) {
 }
 
 module.exports = {
+  isConflictStatus,
   getGitStatus,
   stageFile,
   unstageFile,

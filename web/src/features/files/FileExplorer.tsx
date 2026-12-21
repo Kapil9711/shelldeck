@@ -9,6 +9,7 @@ import {
   EyeOff,
   FilePlus,
   FolderPlus,
+  RotateCw,
   Search,
   Shield,
 } from 'lucide-react';
@@ -324,6 +325,27 @@ export function FileExplorer({
             sudo
           </button>
         )}
+        <button
+          onClick={() => {
+            setMenu(null);
+            setExpanded({});
+            void loadDir(currentPath || (mode === 'tree' ? initialPath : undefined));
+          }}
+          disabled={!token}
+          aria-label="Refresh files"
+          title="Refresh files"
+          style={{
+            background: 'var(--bg-elevated)',
+            border: '1px solid var(--border)',
+            color: 'var(--text-muted)',
+            borderRadius: 4,
+            padding: 4,
+            cursor: 'pointer',
+            display: 'flex',
+          }}
+        >
+          <RotateCw size={12} />
+        </button>
         <button
           onClick={() => setCreating({ isDirectory: false, name: '' })}
           title="New File"
