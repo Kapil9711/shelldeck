@@ -256,6 +256,27 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    const onTabSwitch = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || e.metaKey || e.altKey || tabs.length <= 1) return;
+      if (e.key === 'Tab' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = tabs.findIndex((t) => t.id === activeTabId);
+        const next = tabs[(idx + 1) % tabs.length];
+        if (next) setActiveTabId(next.id);
+      } else if (e.key.toLowerCase() === 'q' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const idx = tabs.findIndex((t) => t.id === activeTabId);
+        const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+        if (prev) setActiveTabId(prev.id);
+      }
+    };
+    window.addEventListener('keydown', onTabSwitch, true);
+    return () => window.removeEventListener('keydown', onTabSwitch, true);
+  }, [tabs, activeTabId]);
+
+  useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setToken(params.get('token') || '');
     try {
@@ -1586,6 +1607,33 @@ export default function HomePage() {
           );
           return true;
         }}
+        onRename={(id, newName) => {
+          const trimmed = newName.trim();
+          if (!trimmed) return false;
+          if (!workspaces.some((w) => w.id === id)) return false;
+          setWorkspaces((prev) =>
+            prev.map((w) => (w.id === id ? { ...w, name: trimmed } : w))
+          );
+          return true;
+        }}
+        onDelete={(id, passwordAttempt) => {
+          if (workspaces.length <= 1) return false;
+          const target = workspaces.find((w) => w.id === id);
+          if (!target) return false;
+          if (target.password && target.password !== passwordAttempt) return false;
+          const next = workspaces.filter((w) => w.id !== id);
+          setWorkspaces(next);
+          if (activeWorkspaceId === id) {
+            const fallback = next[0];
+            setActiveWorkspaceId(fallback.id);
+            const st = fallback.state as { tabs?: TabState[]; activeTabId?: string };
+            if (Array.isArray(st?.tabs) && st.tabs.length > 0) {
+              setTabs(st.tabs);
+              if (st.activeTabId) setActiveTabId(st.activeTabId);
+            }
+          }
+          return true;
+        }}
       />
 
       {confirmDuplicateGit && (
@@ -1809,12 +1857,12 @@ export default function HomePage() {
         >
           <div
             style={{
-              width: 'min(1100px, 92vw)',
-              height: '90vh',
+              width: '96vw',
+              height: '94vh',
               minWidth: 360,
               minHeight: 300,
-              maxWidth: '96vw',
-              maxHeight: '96vh',
+              maxWidth: '98vw',
+              maxHeight: '97vh',
               resize: 'both',
               background: 'var(--bg-panel)',
               border: '1px solid var(--border)',
@@ -1838,9 +1886,9 @@ export default function HomePage() {
                     <div
                       style={{
                         display: 'flex',
-                        alignItems: 'center',
-                        gap: 2,
-                        padding: '4px 6px 0 6px',
+                        alignItems: 'stretch',
+                        gap: 4,
+                        padding: '6px 10px 0 10px',
                         background: 'var(--bg-panel)',
                         borderBottom: '1px solid var(--border)',
                         overflowX: 'auto',
@@ -1857,18 +1905,23 @@ export default function HomePage() {
                             style={{
                               display: 'flex',
                               alignItems: 'center',
-                              gap: 6,
-                              padding: '5px 10px',
+                              gap: 8,
+                              padding: '6px 12px',
                               fontSize: 12,
-                              borderRadius: '6px 6px 0 0',
+                              fontWeight: isActive ? 600 : 400,
+                              borderRadius: '7px 7px 0 0',
                               cursor: 'pointer',
                               whiteSpace: 'nowrap',
                               background: isActive ? 'var(--bg-root)' : 'transparent',
                               color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
                               border: isActive ? '1px solid var(--border)' : '1px solid transparent',
-                              borderBottom: 'none',
+                              borderTop: isActive ? '2px solid var(--accent)' : '2px solid transparent',
+                              borderBottom: isActive ? '1px solid var(--bg-root)' : 'none',
+                              marginBottom: isActive ? -1 : 0,
+                              transition: 'background 0.12s ease, color 0.12s ease',
                             }}
                           >
+                            <FileText size={12} color={isActive ? 'var(--accent-blue)' : 'var(--text-muted)'} />
                             <span>{file.name}</span>
                             <button
                               type="button"
@@ -1886,10 +1939,12 @@ export default function HomePage() {
                                 background: 'transparent',
                                 border: 'none',
                                 color: 'inherit',
+                                opacity: isActive ? 0.85 : 0.55,
                                 cursor: 'pointer',
-                                fontSize: 13,
+                                fontSize: 14,
                                 lineHeight: 1,
-                                padding: 0,
+                                padding: '0 2px',
+                                borderRadius: 4,
                               }}
                             >
                               ×

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Code, Eye, RotateCw, Save } from 'lucide-react';
+import { Code, Eye, RotateCw } from 'lucide-react';
 
 const MonacoEditor = dynamic(() => import('@monaco-editor/react'), { ssr: false });
 
@@ -159,6 +159,27 @@ export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: Fi
     setDraft(preview?.content || '');
   }, [preview?.path, preview?.content]);
 
+  useEffect(() => {
+    if (!preview || preview.kind !== 'text') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!saving) setConfirmSave(true);
+      } else if (confirmSave && e.key === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!saving) void handleSave();
+      } else if (confirmSave && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setConfirmSave(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  });
+
   const handleSave = async () => {
     if (!preview || !token) return;
     setSaving(true);
@@ -196,7 +217,7 @@ export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: Fi
         overflow: 'hidden',
       }}
     >
-      {preview.kind === 'text' && (
+      {preview.kind === 'text' && (isHtml || isMarkdown) && (
         <div
           style={{
             padding: '6px 12px',
@@ -227,44 +248,23 @@ export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: Fi
           )}
           <div style={{ display: 'flex', gap: 6 }}>
             <button
-              onClick={() => setConfirmSave(true)}
-              disabled={saving}
+              onClick={() => setRawMode((v) => !v)}
               style={{
-                background: 'var(--accent)',
-                border: 'none',
-                color: '#0b0f14',
-                fontWeight: 600,
+                background: 'var(--bg-elevated)',
+                border: '1px solid var(--border)',
+                color: 'var(--text-primary)',
                 borderRadius: 5,
-                padding: '3px 9px',
+                padding: '3px 8px',
                 fontSize: 11,
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
-                gap: 4,
+                gap: 5,
               }}
             >
-              <Save size={12} /> {saving ? 'Saving...' : 'Save'}
+              {rawMode ? <Eye size={12} /> : <Code size={12} />}
+              {rawMode ? 'Rendered' : 'Code'}
             </button>
-            {(isMarkdown || isHtml) && (
-              <button
-                onClick={() => setRawMode((v) => !v)}
-                style={{
-                  background: 'var(--bg-elevated)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text-primary)',
-                  borderRadius: 5,
-                  padding: '3px 8px',
-                  fontSize: 11,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                {rawMode ? <Eye size={12} /> : <Code size={12} />}
-                {rawMode ? 'Rendered' : 'Code'}
-              </button>
-            )}
           </div>
         </div>
       )}

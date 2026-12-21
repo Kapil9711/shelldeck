@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { KeyRound, Layers, Lock, Plus, X } from 'lucide-react';
+import { Edit2, KeyRound, Layers, Lock, Plus, Trash2, X } from 'lucide-react';
 
 export interface WorkspaceSummary {
   id: string;
@@ -18,6 +18,8 @@ interface WorkspaceModalProps {
   onCreate: (name: string, password?: string) => void;
   onSelect: (id: string, passwordAttempt?: string) => boolean;
   onUpdatePassword: (id: string, oldPassword: string, newPassword: string) => boolean;
+  onRename: (id: string, newName: string) => boolean;
+  onDelete: (id: string, passwordAttempt?: string) => boolean;
 }
 
 export function WorkspaceModal({
@@ -29,14 +31,21 @@ export function WorkspaceModal({
   onCreate,
   onSelect,
   onUpdatePassword,
+  onRename,
+  onDelete,
 }: WorkspaceModalProps) {
   const [newName, setNewName] = useState(isFirstTime ? 'workspace1' : '');
   const [newPassword, setNewPassword] = useState('');
+  const [showCreateForm, setShowCreateForm] = useState(isFirstTime);
   const [unlockTarget, setUnlockTarget] = useState<WorkspaceSummary | null>(null);
   const [unlockPass, setUnlockPass] = useState('');
   const [passTarget, setPassTarget] = useState<WorkspaceSummary | null>(null);
   const [oldPass, setOldPass] = useState('');
   const [updatedPass, setUpdatedPass] = useState('');
+  const [renameTarget, setRenameTarget] = useState<WorkspaceSummary | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<WorkspaceSummary | null>(null);
+  const [deletePass, setDeletePass] = useState('');
   const [error, setError] = useState('');
 
   if (!open) return null;
@@ -47,6 +56,7 @@ export function WorkspaceModal({
     onCreate(trimmed, newPassword.trim() || undefined);
     setNewName('');
     setNewPassword('');
+    setShowCreateForm(false);
     onClose();
   };
 
@@ -100,7 +110,155 @@ export function WorkspaceModal({
           )}
         </div>
 
-        {passTarget ? (
+        {renameTarget ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = renameValue.trim();
+              if (!trimmed) {
+                setError('Workspace name is required');
+                return;
+              }
+              const ok = onRename(renameTarget.id, trimmed);
+              if (!ok) {
+                setError('Could not rename workspace');
+                return;
+              }
+              setRenameTarget(null);
+              setRenameValue('');
+              setError('');
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Rename workspace <strong style={{ color: 'var(--text-primary)' }}>{renameTarget.name}</strong>
+            </div>
+            <input
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              placeholder="New workspace name"
+              style={{
+                padding: '7px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-root)',
+                color: 'var(--text-primary)',
+                fontSize: 13,
+              }}
+            />
+            {error && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>{error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setRenameTarget(null);
+                  setRenameValue('');
+                  setError('');
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'var(--accent)',
+                  color: '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        ) : deleteTarget ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const ok = onDelete(deleteTarget.id, deletePass);
+              if (!ok) {
+                setError('Incorrect password');
+                return;
+              }
+              setDeleteTarget(null);
+              setDeletePass('');
+              setError('');
+            }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8 }}
+          >
+            <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Delete workspace <strong style={{ color: 'var(--text-primary)' }}>{deleteTarget.name}</strong>? This cannot be undone.
+            </div>
+            {deleteTarget.hasPassword && (
+              <input
+                autoFocus
+                type="password"
+                value={deletePass}
+                onChange={(e) => setDeletePass(e.target.value)}
+                placeholder="Enter workspace password to confirm"
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-root)',
+                  color: 'var(--text-primary)',
+                  fontSize: 13,
+                }}
+              />
+            )}
+            {error && <div style={{ fontSize: 11.5, color: 'var(--danger)' }}>{error}</div>}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeletePass('');
+                  setError('');
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: 'var(--danger)',
+                  color: '#ffffff',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </form>
+        ) : passTarget ? (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -285,6 +443,18 @@ export function WorkspaceModal({
                       <span
                         onClick={(e) => {
                           e.stopPropagation();
+                          setRenameTarget(w);
+                          setRenameValue(w.name);
+                          setError('');
+                        }}
+                        title="Rename workspace"
+                        style={{ display: 'flex', color: 'var(--text-muted)' }}
+                      >
+                        <Edit2 size={12} />
+                      </span>
+                      <span
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setPassTarget(w);
                           setOldPass('');
                           setUpdatedPass('');
@@ -295,49 +465,120 @@ export function WorkspaceModal({
                       >
                         <KeyRound size={12} />
                       </span>
+                      {workspaces.length > 1 && (
+                        <span
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setDeleteTarget(w);
+                            setDeletePass('');
+                            setError('');
+                          }}
+                          title="Delete workspace"
+                          style={{ display: 'flex', color: 'var(--danger)' }}
+                        >
+                          <Trash2 size={12} />
+                        </span>
+                      )}
                     </span>
                   </button>
                 ))}
               </div>
             )}
 
-            <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: workspaces.length > 0 ? '1px solid var(--border)' : 'none', paddingTop: workspaces.length > 0 ? 10 : 0 }}>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>NEW WORKSPACE</div>
-              <input
-                placeholder="Workspace name (e.g. workspace1)"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
+            {showCreateForm || isFirstTime ? (
+              <form
+                onSubmit={handleCreate}
                 style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-root)',
-                  color: 'var(--text-primary)',
-                  fontSize: 12.5,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                  borderTop: workspaces.length > 0 ? '1px solid var(--border)' : 'none',
+                  paddingTop: workspaces.length > 0 ? 10 : 0,
                 }}
-              />
-              <input
-                type="password"
-                placeholder="Optional password (e.g. home password)"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                style={{
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  border: '1px solid var(--border)',
-                  background: 'var(--bg-root)',
-                  color: 'var(--text-primary)',
-                  fontSize: 12.5,
-                }}
-              />
+              >
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>NEW WORKSPACE</div>
+                <input
+                  autoFocus
+                  placeholder="Workspace name (e.g. workspace1)"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-root)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12.5,
+                  }}
+                />
+                <input
+                  type="password"
+                  placeholder="Optional password (e.g. home password)"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  style={{
+                    padding: '7px 10px',
+                    borderRadius: 6,
+                    border: '1px solid var(--border)',
+                    background: 'var(--bg-root)',
+                    color: 'var(--text-primary)',
+                    fontSize: 12.5,
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {!isFirstTime && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCreateForm(false);
+                        setNewName('');
+                        setNewPassword('');
+                      }}
+                      style={{
+                        padding: '7px 12px',
+                        borderRadius: 6,
+                        border: '1px solid var(--border)',
+                        background: 'var(--bg-elevated)',
+                        color: 'var(--text-primary)',
+                        fontSize: 12.5,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button
+                    type="submit"
+                    style={{
+                      flex: 1,
+                      padding: '7px 12px',
+                      borderRadius: 6,
+                      border: 'none',
+                      background: 'var(--accent)',
+                      color: '#0b0f14',
+                      fontWeight: 600,
+                      fontSize: 12.5,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    <Plus size={14} /> Create & Switch
+                  </button>
+                </div>
+              </form>
+            ) : (
               <button
-                type="submit"
+                type="button"
+                onClick={() => setShowCreateForm(true)}
                 style={{
                   padding: '7px 12px',
                   borderRadius: 6,
-                  border: 'none',
-                  background: 'var(--accent)',
-                  color: '#0b0f14',
+                  border: '1px dashed var(--border)',
+                  background: 'transparent',
+                  color: 'var(--accent)',
                   fontWeight: 600,
                   fontSize: 12.5,
                   cursor: 'pointer',
@@ -347,9 +588,9 @@ export function WorkspaceModal({
                   gap: 5,
                 }}
               >
-                <Plus size={14} /> Create & Switch
+                <Plus size={14} /> New Workspace
               </button>
-            </form>
+            )}
           </>
         )}
       </div>
