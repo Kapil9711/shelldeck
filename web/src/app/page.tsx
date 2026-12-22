@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { Activity, BookOpen, Columns2, Cpu, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
+import { GeminiButton } from '@/shared/GeminiButton';
 import { WidgetBar } from '@/shared/WidgetBar';
 import { FileExplorer } from '@/features/files/FileExplorer';
 import { ExplorerPlacement } from '@/features/files/ExplorerPlacement';
@@ -1401,6 +1402,8 @@ export default function HomePage() {
         />
       </div>
 
+      <GeminiButton />
+
       <SshModal
         open={showSshModal}
         token={token}
@@ -1821,7 +1824,7 @@ export default function HomePage() {
           onClose={() => updateActiveTab({ preview: null })}
           onSelect={(preview) => updateActiveTab({ preview })}
           onCloseFile={(openPreviews, preview) => updateActiveTab({ openPreviews, preview })}
-          onOpenFile={(filePath) => { void openFilePreview(filePath).catch(() => {}); }}
+          onOpenFile={openFilePreview}
           onUpdated={(next) =>
             setTabs((prev) => prev.map((tab) => tab.id !== activeTab.id ? tab : {
               ...tab,

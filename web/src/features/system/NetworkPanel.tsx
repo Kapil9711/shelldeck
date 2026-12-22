@@ -147,9 +147,11 @@ function OpenPorts({ token, sshId, onOpenUrl }: { token: string; sshId?: string 
         <ul className={styles.ports}>
           {items.map((item) => {
             const { port, command, pid, address, protocol, family } = item;
-            const urls = portBrowserUrls(item, !sshId);
+            const key = JSON.stringify([port, pid, address, protocol, family]);
+            if (!sshId) return <li key={key}><span className={styles.port}>{port}</span></li>;
+            const urls = portBrowserUrls(item, false);
             return (
-              <li key={JSON.stringify([port, pid, address, protocol, family])}>
+              <li key={key}>
                 {urls.length ? (
                   <div className={styles.portLinks}>
                     {urls.map((url) => <PortAddress key={url} url={url} onOpenUrl={onOpenUrl} />)}

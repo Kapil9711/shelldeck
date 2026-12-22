@@ -12,8 +12,9 @@ const { WebSocketServer } = require('ws');
 
 const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
+const { readSearchFile, searchContent } = require('./features/files/contentSearch');
 const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc, renameLocalEntry, searchFiles } = require('./features/files/fileService');
-const { connectSsh, attachSshShell, setSudoPassword, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
+const { connectSsh, attachSshShell, setSudoPassword, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, searchSshContent, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
 const {
   getGitStatus,
   stageFile,
@@ -270,6 +271,28 @@ async function startServer() {
       const result = sshId
         ? await searchSshFiles(String(sshId), root, q, showHidden, request.signal, sudo === 'true')
         : await searchFiles(root, q, showHidden, async (dir) => (await listLocalDir(dir, false)).entries, request.signal);
+      if (!request.signal.aborted) res.json(result);
+    } catch (err) {
+      if (!request.signal.aborted) sendFileError(res, err);
+    }
+  });
+
+  app.get('/api/files/content-search', async (req, res) => {
+    const { path: root, q, sshId, definitions } = req.query;
+    if (typeof root !== 'string' || !root || typeof q !== 'string' || !q.trim() || q.length > 256) {
+      return res.status(400).json({ error: 'Enter a search query of 1–256 characters and select a folder.' });
+    }
+    const request = new AbortController();
+    res.once('close', () => request.abort());
+    const options = { root, query: q.trim(), definitions: definitions === 'true', signal: request.signal };
+    try {
+      const result = sshId
+        ? await searchSshContent(String(sshId), options)
+        : await searchContent({
+          ...options,
+          readEntries: async (dir) => (await listLocalDir(dir, false)).entries,
+          readFile: readSearchFile,
+        });
       if (!request.signal.aborted) res.json(result);
     } catch (err) {
       if (!request.signal.aborted) sendFileError(res, err);

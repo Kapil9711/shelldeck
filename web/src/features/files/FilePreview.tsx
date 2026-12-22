@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { OnMount } from '@monaco-editor/react';
 import dynamic from 'next/dynamic';
 import { Code, Eye, RotateCw } from 'lucide-react';
 
@@ -57,12 +58,20 @@ export interface PreviewData {
   size?: number;
 }
 
+export interface FileLocation {
+  path: string;
+  line: number;
+  column: number;
+}
+
 interface FilePreviewProps {
   preview: PreviewData | null;
   token?: string;
   sshId?: string | null;
   onUpdated?: (next: PreviewData) => void;
-  onOpenFile?: (filePath: string) => void;
+  location?: FileLocation;
+  onDefinition?: (word: string, relativePath?: string) => void;
+  onOpenFile?: (path: string) => void;
 }
 
 function resolveRelativePath(baseFilePath: string, specifier: string): string {
@@ -79,7 +88,7 @@ function resolveRelativePath(baseFilePath: string, specifier: string): string {
 function findImportSpecifierForWord(source: string, word: string, lineText: string): string | null {
   // 1. Direct quoted relative path on the clicked line
   const directMatch = lineText.match(/['"](\.\.?\/[^'"]+)['"]/);
-  if (directMatch) return directMatch[1];
+  if (directMatch && !word) return directMatch[1];
   if (!word) return null;
   // 2. Match ES import or CommonJS require binding the clicked identifier
   const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -145,18 +154,43 @@ function renderMarkdownHtml(md: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: FilePreviewProps) {
+export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, onOpenFile, location }: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draftFile, setDraftFile] = useState(() => ({
+    path: preview?.path, source: preview?.content, value: preview?.content ?? '',
+  }));
+  const sameSource = draftFile.path === preview?.path && draftFile.source === preview?.content;
+  const draft = sameSource ? draftFile.value : preview?.content ?? '';
+  if (!sameSource) setDraftFile({ path: preview?.path, source: preview?.content, value: draft });
   const [saving, setSaving] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const isMarkdown = preview?.kind === 'text' && preview?.ext === '.md';
-  const isHtml = preview?.kind === 'text' && (preview?.ext === '.html' || preview?.ext === '.htm');
+  const editorRef = useRef<Parameters<OnMount>[0] | null>(null);
+  const editorContext = useRef({ preview, location, onDefinition, onOpenFile });
 
   useEffect(() => {
-    setDraft(preview?.content || '');
-  }, [preview?.path, preview?.content]);
+    editorContext.current = { preview, location, onDefinition, onOpenFile };
+  }, [preview, location, onDefinition, onOpenFile]);
+
+  useEffect(() => {
+    if (location?.path === preview?.path && location) {
+      setRawMode(true);
+      requestAnimationFrame(revealLocation);
+    }
+  }, [preview?.path, location]);
+
+  function revealLocation() {
+    const editor = editorRef.current;
+    const target = editorContext.current.location;
+    if (!editor || !target || editor.getModel()?.uri.path !== target.path) return;
+    const position = { lineNumber: target.line, column: target.column };
+    editor.setPosition(position);
+    editor.revealPositionInCenter(position);
+    editor.focus();
+  }
+
+  const isMarkdown = preview?.kind === 'text' && preview?.ext === '.md';
+  const isHtml = preview?.kind === 'text' && (preview?.ext === '.html' || preview?.ext === '.htm');
 
   useEffect(() => {
     if (!preview || preview.kind !== 'text') return;
@@ -364,21 +398,31 @@ export function FilePreview({ preview, token, sshId, onUpdated, onOpenFile }: Fi
             }}
             language={getMonacoLanguage(preview.ext, preview.name)}
             value={draft}
-            onChange={(val) => setDraft(val ?? '')}
+            onChange={(value) => setDraftFile({ path: preview.path, source: preview.content, value: value ?? '' })}
             onMount={(editor) => {
-              editor.onMouseDown((e) => {
-                if ((!e.event.metaKey && !e.event.ctrlKey) || !onOpenFile || !e.target.position) return;
+              editorRef.current = editor;
+              editor.onDidDispose(() => { editorRef.current = null; });
+              editor.onDidChangeModel(() => requestAnimationFrame(revealLocation));
+              requestAnimationFrame(revealLocation);
+              editor.onMouseDown((event) => {
+                const { preview: file, onDefinition: goToDefinition, onOpenFile: openFile } = editorContext.current;
+                const position = event.target.position;
+                if ((!event.event.metaKey && !event.event.ctrlKey) || (!goToDefinition && !openFile) || !file || !position) return;
                 const model = editor.getModel();
                 if (!model) return;
-                const pos = e.target.position;
-                const lineText = model.getLineContent(pos.lineNumber);
-                const word = model.getWordAtPosition(pos)?.word || '';
-                const specifier = findImportSpecifierForWord(model.getValue(), word, lineText);
-                if (specifier) {
-                  e.event.preventDefault();
-                  e.event.stopPropagation();
-                  onOpenFile(resolveRelativePath(preview.path, specifier));
-                }
+                const line = model.getLineContent(position.lineNumber);
+                const direct = /['"](\.\.?\/[^'"]+)['"]/.exec(line);
+                const onPath = direct && position.column > direct.index + 1 &&
+                  position.column <= direct.index + direct[0].length;
+                const word = onPath ? '' : model.getWordAtPosition(position)?.word;
+                if (!word && !onPath) return;
+                const specifier = onPath ? direct[1] : findImportSpecifierForWord(model.getValue(), word ?? '', line);
+                if (!goToDefinition && !specifier) return;
+                event.event.preventDefault();
+                event.event.stopPropagation();
+                const path = specifier ? resolveRelativePath(file.path, specifier) : undefined;
+                if (goToDefinition) goToDefinition(word ?? '', path);
+                else if (path) openFile?.(path);
               });
             }}
             options={{

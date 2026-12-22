@@ -26,7 +26,7 @@ async function waitFor(read) {
   throw new Error('Timed out waiting for a port scanner update');
 }
 
-/** Runs the built port scanner and opens a real local HTTP listener in ShellDeck. */
+/** Checks plain local port numbers and opens an advertised LAN service in ShellDeck. */
 async function smoke() {
   const service = createServer((_req, res) => res.end('Local HTTP fixture'));
   service.listen(0, '127.0.0.1');
@@ -75,30 +75,28 @@ async function smoke() {
       }] } }]
     }))`);
     await contents.loadURL(`${origin}/?token=test`);
-    const urlLink = `document.querySelector(${JSON.stringify(`section[aria-label="Local ports"] a[href="${target}"]`)})`;
-    await waitFor(() => contents.executeJavaScript(`Boolean(${urlLink})`));
-    assert.equal(await contents.executeJavaScript("Boolean(document.querySelector('section[aria-label=\"Local ports\"] a[href=\"http://127.0.0.1:32585\"]'))"), true);
-    await contents.executeJavaScript(`Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: async (text) => { window.copiedUrl = text; } }
-    })`);
-    await contents.executeJavaScript("document.querySelector('button[aria-label=\"Copy http://192.168.1.1:80\"]').click()");
-    await waitFor(() => contents.executeJavaScript("Array.from(document.querySelectorAll('[role=status]')).some((item) => item.textContent === 'Copied')"));
-    assert.equal(await contents.executeJavaScript('window.copiedUrl'), 'http://192.168.1.1:80');
-    await contents.executeJavaScript(`${urlLink}.click()`);
-    await waitFor(() => contents.mainFrame.frames.some((frame) => frame.url === `${target}/`));
-    assert.match(await contents.mainFrame.frames.find((frame) => frame.url === `${target}/`).executeJavaScript('document.body.textContent'), /Local HTTP fixture/);
-    assert.equal(await contents.executeJavaScript("Boolean(document.querySelector('section[aria-label=\"Local ports\"]'))"), false);
+    const localRows = () => contents.executeJavaScript(`Array.from(
+      document.querySelectorAll('section[aria-label="Local ports"] li'),
+      (row) => ({ text: row.textContent.trim(), interactive: Boolean(row.querySelector('a, button')) })
+    )`);
+    await waitFor(async () => (await localRows()).some(({ text }) => text === String(service.address().port)));
+    const rows = await localRows();
+    assert.ok(rows.some(({ text }) => text === '32585'));
+    assert.ok(rows.some(({ text }) => text === '80'));
+    for (const row of rows) {
+      assert.match(row.text, /^\d+$/);
+      assert.equal(row.interactive, false);
+    }
+
     publish = true;
     await waitFor(() => advertised.length > 0);
-    await contents.executeJavaScript("document.querySelector('button[title=\"Close pane\"]').click()");
-    await waitFor(() => contents.executeJavaScript("!document.querySelector('iframe[title=\"Web Browser\"]')"));
-    await contents.executeJavaScript("document.querySelector('button[title=\"Network & Open Ports\"]').click()");
     const lanLink = `document.querySelector(${JSON.stringify(`[aria-label="Advertised web services"] a[href="${target}"]`)})`;
     await waitFor(() => contents.executeJavaScript(`Boolean(${lanLink})`));
     assert.match(await contents.executeJavaScript("document.querySelector('[aria-label=\"LAN devices\"]').textContent"), /Fixture device.*00:11:22:33:44:55.*Fixture web service/);
     await contents.executeJavaScript(`${lanLink}.click()`);
     await waitFor(() => contents.mainFrame.frames.some((frame) => frame.url === `${target}/`));
-    console.log('Network smoke test passed: local URL copied and opened; background LAN discovery appeared after reopening the modal.');
+    assert.match(await contents.mainFrame.frames.find((frame) => frame.url === `${target}/`).executeJavaScript('document.body.textContent'), /Local HTTP fixture/);
+    console.log('Network smoke test passed: local rows show plain port numbers and advertised LAN links open.');
   } finally {
     inventory.close();
     for (const socket of sockets.clients) socket.terminate();

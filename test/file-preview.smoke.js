@@ -18,7 +18,7 @@ process.on('exit', () => rmSync(profile, { recursive: true, force: true }));
 const longName = `${'a-long-filename-'.repeat(12)}.md`;
 const first = { name: longName, path: `/project/docs/${longName}`, kind: 'text', ext: '.md', content: '# Preview fixture' };
 const second = { name: 'other.md', path: '/project/examples/other.md', kind: 'text', ext: '.md', content: '# Other fixture' };
-const child = { name: 'child.md', path: '/project/docs/nested/child.md', kind: 'text', ext: '.md', content: '# Child fixture' };
+const child = { name: 'child.md', path: '/project/docs/nested/child.md', kind: 'text', ext: '.md', content: '# Child fixture\n  function Edited() {}' };
 const extraTabs = Array.from({ length: 10 }, (_, index) => ({
   name: `package-${index}-workspace-configuration.json`,
   path: `/project/docs/package-${index}-workspace-configuration.json`,
@@ -40,6 +40,7 @@ async function waitFor(read) {
 async function smoke() {
   const web = express();
   const saved = [];
+  const searchQueries = [];
   web.use(express.json());
   web.get('/api/files', (req, res) => res.json(req.query.path === '/project/docs/nested' ? {
     path: '/project/docs/nested', parent: '/project/docs', entries: [{ ...child, isDirectory: false }],
@@ -48,6 +49,10 @@ async function smoke() {
       { ...first, isDirectory: false }, { name: 'nested', path: '/project/docs/nested', isDirectory: true },
     ],
   }));
+  web.get('/api/files/content-search', (req, res) => {
+    searchQueries.push(req.query);
+    res.json({ matches: [{ path: child.path, line: 2, column: 3, text: '  function Edited() {}' }], limited: false });
+  });
   web.get('/api/files/preview', (req, res) => res.json(req.query.path === child.path ? child : first));
   web.post('/api/files/write', (req, res) => {
     saved.push(req.body);
@@ -82,6 +87,17 @@ async function smoke() {
     const findByName = (name) => `[...document.querySelectorAll('button > span')].find((label) => label.textContent === ${JSON.stringify(name)})?.parentElement`;
     const findFile = findByName(longName);
     await waitFor(() => contents.executeJavaScript(`Boolean(${findFile})`));
+    assert.deepEqual(await contents.executeJavaScript(`(() => {
+      const original = window.open;
+      let args;
+      window.open = (...values) => { args = values; };
+      try {
+        document.querySelector('footer button[title^="Open Gemini"]').click();
+        return args;
+      } finally {
+        window.open = original;
+      }
+    })()`), ['https://gemini.google.com/', '_blank', 'noopener,noreferrer']);
     await contents.executeJavaScript(`${findByName('nested')}.click()`);
     await waitFor(() => contents.executeJavaScript(`Boolean(${findByName(child.name)})`));
     await contents.executeJavaScript(`{ const opener = ${findFile}; window.fixtureOpener = opener; opener.focus(); opener.click(); }`);
@@ -151,12 +167,50 @@ async function smoke() {
     await waitFor(() => saved.length === 1);
     assert.deepEqual(saved, [{ path: second.path, content: '# Edited fixture' }]);
     await waitFor(() => contents.executeJavaScript("!document.querySelector('dialog').textContent.includes('Save Changes?')"));
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: ['meta', 'shift'] });
+    await waitFor(() => contents.executeJavaScript('document.activeElement?.getAttribute("aria-label") === "Search file contents"'));
+    await contents.insertText('Edited');
+    await waitFor(() => contents.executeJavaScript(`document.querySelector('[aria-label="Search files"] button')?.textContent.includes('function Edited')`));
+    assert.equal(searchQueries[0].q, 'Edited');
+    assert.equal(searchQueries[0].path, '/project/docs');
+    await click('[aria-label="Search files"] button');
+    const atMatch = () => contents.executeJavaScript(`(() => {
+      const editor = window.monaco.editor.getEditors()[0];
+      const position = editor?.getPosition();
+      return editor?.getModel().uri.path === ${JSON.stringify(child.path)} &&
+        position?.lineNumber === 2 && position.column === 3;
+    })()`);
+    await waitFor(atMatch).catch(async (error) => {
+      const state = await contents.executeJavaScript(`window.monaco.editor.getEditors().map(editor => ({
+        path: editor.getModel()?.uri.path, position: editor.getPosition(), value: editor.getValue()
+      }))`);
+      throw new Error(JSON.stringify({ state, searchQueries }), { cause: error });
+    });
+    await click('[aria-label="Search workspace"]');
+    await click('button[title^=\"/project/examples/other.md\"]');
+    await waitFor(() => contents.executeJavaScript("window.monaco.editor.getEditors()[0]?.getModel()?.uri.path === '/project/examples/other.md'"));
+    const position = await contents.executeJavaScript(`(() => {
+      const editor = window.monaco.editor.getEditors()[0];
+      const pos = editor.getScrolledVisiblePosition({ lineNumber: 1, column: 4 });
+      const rect = editor.getDomNode().getBoundingClientRect();
+      return { x: Math.round(rect.x + pos.left + 2), y: Math.round(rect.y + pos.top + pos.height / 2) };
+    })()`);
+    contents.sendInputEvent({ type: 'mouseDown', button: 'left', modifiers: ['meta'], clickCount: 1, ...position });
+    contents.sendInputEvent({ type: 'mouseUp', button: 'left', modifiers: ['meta'], clickCount: 1, ...position });
+    await waitFor(atMatch).catch(async (error) => {
+      const state = await contents.executeJavaScript(`window.monaco.editor.getEditors().map(editor => ({
+        path: editor.getModel()?.uri.path, position: editor.getPosition(), value: editor.getValue()
+      }))`);
+      throw new Error(JSON.stringify({ state, searchQueries }), { cause: error });
+    });
+    assert.equal(searchQueries.at(-1).definitions, 'true');
+    assert.equal(searchQueries.at(-1).q, 'Edited');
     await click('button[aria-label="Close other.md"]');
     await waitFor(() => contents.executeJavaScript("document.querySelector('dialog h2').textContent === 'child.md'"));
     contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
     await waitFor(() => contents.executeJavaScript("!document.querySelector('dialog[open]')"));
     assert.equal(await contents.executeJavaScript("document.activeElement === window.fixtureOpener"), true);
-    console.log('File preview smoke test passed: original expanded explorer, full viewport, editable outside tab, and focus restored.');
+    console.log('File preview smoke test passed: Gemini footer, full-viewport layout, editing, workspace search, Cmd-click, and focus restoration.');
   } finally {
     for (const socket of sockets.clients) socket.terminate();
     sockets.close();

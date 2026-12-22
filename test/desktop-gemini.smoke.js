@@ -22,10 +22,10 @@ async function waitFor(condition) {
   throw new Error('Timed out waiting for the desktop view to change.');
 }
 
-/** Sends the same modifier and key events as a physical Command+G press. */
+/** Sends the same modifier and key events as a physical Command+Shift+G press. */
 function pressShortcut(contents) {
-  contents.sendInputEvent({ type: 'keyDown', keyCode: 'G', modifiers: ['meta'] });
-  contents.sendInputEvent({ type: 'keyUp', keyCode: 'G', modifiers: ['meta'] });
+  contents.sendInputEvent({ type: 'keyDown', keyCode: 'G', modifiers: ['meta', 'shift'] });
+  contents.sendInputEvent({ type: 'keyUp', keyCode: 'G', modifiers: ['meta', 'shift'] });
 }
 
 async function smoke() {
@@ -48,7 +48,7 @@ async function smoke() {
     const workspace = window.webContents;
     const initialViews = window.contentView.children.length;
     const geminiMenu = Menu.getApplicationMenu().getMenuItemById('toggle-gemini');
-    assert.equal(geminiMenu.accelerator, 'Command+G');
+    assert.equal(geminiMenu.accelerator, 'Command+Shift+G');
 
     window.focus();
     workspace.focus();
@@ -74,7 +74,11 @@ async function smoke() {
     await waitFor(() => !gemini.getVisible());
     geminiMenu.click(undefined, window, {});
     await waitFor(() => gemini.getVisible());
-    console.log('Desktop Gemini smoke test passed: top-level page loaded and Cmd+G hid and restored the same view.');
+    geminiMenu.click(undefined, window, {});
+    await waitFor(() => !gemini.getVisible());
+    await workspace.executeJavaScript('window.shellDeckDesktop.openGemini()');
+    await waitFor(() => gemini.getVisible());
+    console.log('Desktop Gemini smoke test passed: top-level page loaded and Cmd+Shift+G hid and restored the same view.');
   } finally {
     server.close();
   }

@@ -1,5 +1,7 @@
 'use strict';
 
+const { SEARCH_BYTES, searchContent } = require('../files/contentSearch');
+
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
@@ -291,6 +293,27 @@ function searchSshFiles(sessionId, root, query, showHidden, signal, useSudo = fa
   );
 }
 
+/** Searches remote regular files through one SFTP session with bounded reads. */
+function searchSshContent(sessionId, options) {
+  return withSftp(sessionId, (sftp) => searchContent({
+    ...options,
+    readEntries: (dir) => readSftpEntries(sftp, dir, true),
+    readFile: async (filePath) => {
+      const stream = sftp.createReadStream(filePath, { end: SEARCH_BYTES });
+      const abort = () => stream.destroy();
+      options.signal.addEventListener('abort', abort, { once: true });
+      try {
+        const chunks = [];
+        for await (const chunk of stream) chunks.push(chunk);
+        const content = Buffer.concat(chunks);
+        return content.length <= SEARCH_BYTES ? content : null;
+      } finally {
+        options.signal.removeEventListener('abort', abort);
+      }
+    },
+  }));
+}
+
 /** Renames a sibling through standard SFTP rename (or sudo mv), which rejects an existing destination. */
 async function renameSshEntry(sessionId, filePath, name, useSudo = false) {
   const destination = renameDestination(filePath, name, path.posix);
@@ -423,6 +446,7 @@ async function createSshEntry(sessionId, targetPath, isDirectory, useSudo = fals
 }
 
 module.exports = {
+  searchSshContent,
   connectSsh,
   attachSshShell,
   setSudoPassword,

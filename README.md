@@ -34,7 +34,7 @@ Running `shelldeck` starts a local server on `127.0.0.1:4312` with a random sess
 - **Docker Quick-Attach**: List running Docker containers and attach a shell in 1 click.
 - **Shared AI Context & Global Rules**: Share `~/.shelldeck/context.md` (`$SHELLDECK_CONTEXT_FILE`) and edit global rules (`~/.gemini/GEMINI.md` / `~/.codex/AGENTS.md`) locally or over SSH, plus compress & save terminal logs.
 - **Processes & Network**: Inspect running processes (threads, listening ports, command, environment) and scan local Wi-Fi/LAN devices.
-  - **Network & Open Ports** lists local TCP listeners and bound UDP sockets visible to ShellDeck. TCP rows have copyable HTTP URLs that open in the Browser pane, which can be closed with **×**. Services listening on all interfaces show LAN-IP and loopback URLs for the listener’s address family. Loopback-only services show their loopback URL. For HTTPS services, change the scheme in the Browser address bar.
+  - **Network & Open Ports** shows the port numbers of local TCP listeners and bound UDP sockets visible to ShellDeck.
   - Opening **Network & Open Ports** starts background LAN discovery for the life of the ShellDeck server. The LAN list includes names, IP addresses, MAC addresses and interfaces when available. Devices that advertise HTTP or HTTPS over Bonjour appear with copyable Browser links. **Scan ports** remains a manual per-device check for common ports.
 - **Command Palette (`Cmd + K`)**: Fast keyboard switcher for tabs, panels, SSH, and Docker.
 - **MongoDB workspace backup**: In **Settings**, enter a MongoDB connection string and select **Connect**. Once the Connected badge appears, **Save state** replaces the snapshot in the selected database. **Load state** opens a ShellDeck confirmation dialog before replacing the local workspace layout, appearance, and hidden-file preference.
@@ -49,13 +49,17 @@ The visible file explorer refreshes its current directory and expanded folders a
 
 Open a file to use the full ShellDeck window for previewing or editing. The explorer moves alongside the editor, keeping its current folder and expanded folders. Drag the divider or focus it and use the arrow keys to resize the explorer. The scrollable top header highlights the selected tab and dims files outside the current folder and its subfolders. Dimmed tabs can still be selected, edited, saved, and closed. Press **Esc** or use the header’s close button to return to the workspace.
 
+While a file preview is open, press **Cmd+Shift+F** (or **Ctrl+Shift+F**) to search file contents under the explorer folder. Select a result to open the file at its matching line. Search works on local files and over SSH with the connected user's permissions. It skips hidden entries, common dependency and build folders, binary files, and files over 512 KiB, and returns up to 100 matching lines. Search uses the saved contents of each file.
+
+**Cmd-click** a name in the code editor to look for its declaration, or a relative import path to open its file. When several declarations match, ShellDeck lists the candidates. Declaration lookup covers common named declarations and relative imports, with results depending on the language and workspace scope.
+
 ## Gemini in ShellDeck Desktop
 
 On macOS with Node.js 22.12 or later, use `shelldeck desktop` from an installation that includes optional dependencies. From the repository, run `npm install`, `npm run build:web`, and `npm run desktop`. The desktop launcher reuses an existing local ShellDeck server when available and keeps desktop browser data in its own profile.
 
-Press **Cmd+G** from any workspace to open Gemini at the full size of the ShellDeck window. Press **Cmd+G** again, or use **View → Show or Hide Gemini**, to hide it and return focus to your workspace. Reopening the view resumes the same page. If Google disallows sign-in in the desktop view, open Gemini in your regular browser to use your signed-in session.
+Click **Gemini** in the workspace footer or press **Cmd+Shift+G** to open Gemini at the full size of the ShellDeck window. Press **Cmd+Shift+G** again, or use **View → Show or Hide Gemini**, to hide it and return focus to your workspace. Reopening the view resumes the same page. If Google disallows sign-in in the desktop view, open Gemini in your regular browser to use your signed-in session.
 
-The regular `shelldeck` command opens Chrome on macOS, where **Cmd+G** invokes Find Next. Use the Desktop window for the Gemini shortcut.
+In the browser workspace, the **Gemini** button opens Gemini in a new browser tab. **Cmd+Shift+G** also opens it when the browser passes the shortcut through to ShellDeck.
 
 ## Environment Variables
 - `PORT` — Server port (default: `4312`)
