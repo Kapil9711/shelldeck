@@ -57,9 +57,9 @@ While a file preview is open, press **Cmd+Shift+F** (or **Ctrl+Shift+F**) to sea
 
 On macOS with Node.js 22.12 or later, use `shelldeck desktop` from an installation that includes optional dependencies. From the repository, run `npm install`, `npm run build:web`, and `npm run desktop`. The desktop launcher reuses an existing local ShellDeck server when available and keeps desktop browser data in its own profile.
 
-Click **Gemini** in the workspace footer or press **Cmd+Shift+G** to open Gemini at the full size of the ShellDeck window. Press **Cmd+Shift+G** again, or use **View → Show or Hide Gemini**, to hide it and return focus to your workspace. Reopening the view resumes the same page. If Google disallows sign-in in the desktop view, open Gemini in your regular browser to use your signed-in session.
+Press **Cmd+Shift+G** to open Gemini at the full size of the ShellDeck window. Press **Cmd+Shift+G** again, or use **View → Show or Hide Gemini**, to hide it and return focus to your workspace. Reopening the view resumes the same page. If Google disallows sign-in in the desktop view, open Gemini in your regular browser to use your signed-in session.
 
-In the browser workspace, the **Gemini** button opens Gemini in a new browser tab. **Cmd+Shift+G** also opens it when the browser passes the shortcut through to ShellDeck.
+In the browser workspace, **Cmd+Shift+G** opens Gemini in a new tab when the browser passes the shortcut through to ShellDeck.
 
 ## Environment Variables
 - `PORT` — Server port (default: `4312`)

@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { Activity, BookOpen, Columns2, Cpu, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
-import { GeminiButton } from '@/shared/GeminiButton';
+import { GeminiShortcut } from '@/shared/GeminiShortcut';
 import { WidgetBar } from '@/shared/WidgetBar';
 import { FileExplorer } from '@/features/files/FileExplorer';
 import { ExplorerPlacement } from '@/features/files/ExplorerPlacement';
@@ -1402,7 +1402,7 @@ export default function HomePage() {
         />
       </div>
 
-      <GeminiButton />
+      <GeminiShortcut />
 
       <SshModal
         open={showSshModal}
