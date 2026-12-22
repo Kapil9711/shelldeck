@@ -11,12 +11,12 @@ async function listLanDevices() {
   const { stdout } = await run('arp', ['-an'], { timeout: 2000 });
   const devices = new Map();
   for (const line of stdout.split('\n')) {
-    const entry = line.match(/\(([^)]+)\)\s+at\s+([\da-f]{1,2}(?::[\da-f]{1,2}){5})(?=\s|$)/i);
+    const entry = line.match(/\(([^)]+)\)\s+at\s+([\da-f]{1,2}(?::[\da-f]{1,2}){5})(?=\s|$)(?:\s+on\s+(\S+))?/i);
     if (!entry) continue;
-    const [, ip, mac] = entry;
+    const [, ip, mac, networkInterface] = entry;
     // Ignore broadcast and multicast MAC addresses.
     if (!isIPv4(ip) || (parseInt(mac.split(':')[0], 16) & 1)) continue;
-    devices.set(ip, { name: 'Unknown Device', ip, mac: mac.toLowerCase() });
+    devices.set(ip, { name: 'Unknown Device', ip, mac: mac.toLowerCase(), networkInterface });
   }
 
   // The system resolver can use local DNS and mDNS where configured.

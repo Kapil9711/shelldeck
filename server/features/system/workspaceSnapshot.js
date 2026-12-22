@@ -18,6 +18,18 @@ function cleanTermTree(node, depth = 0) {
   throw new Error('The snapshot contains an invalid terminal layout.');
 }
 
+/** Returns an HTTP(S) browser URL, or undefined for missing or invalid snapshot data. */
+function cleanBrowserUrl(value) {
+  if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    if (url.hostname && !url.username && !url.password) return value;
+  } catch {
+    // Older or malformed snapshots can still restore the rest of the layout.
+  }
+  return undefined;
+}
+
 function cleanTab(tab) {
   if (!isRecord(tab) || typeof tab.id !== 'string' || typeof tab.title !== 'string') {
     throw new Error('The snapshot contains an invalid workspace tab.');
@@ -34,10 +46,12 @@ function cleanTab(tab) {
   });
   const legacyTermId = Array.isArray(tab.terminalIds) ? tab.terminalIds[0] : undefined;
   const termTree = tab.termTree ?? { type: 'leaf', id: typeof legacyTermId === 'string' ? legacyTermId : 'term-1' };
+  const browserUrl = cleanBrowserUrl(tab.browserUrl);
   return {
     id: tab.id, title: tab.title, termTree: cleanTermTree(termTree), fileExplorers, gitPanes,
     showContext: tab.showContext === true, showRules: tab.showRules === true,
     showBrowser: tab.showBrowser === true, showProcesses: tab.showProcesses === true,
+    ...(browserUrl ? { browserUrl } : {}),
     showNetwork: tab.showNetwork === true, showSystem: tab.showSystem === true,
     scriptsTermId: typeof tab.scriptsTermId === 'string' ? tab.scriptsTermId : null,
     maximizedBlock: typeof tab.maximizedBlock === 'string' && tab.maximizedBlock !== 'preview' ? tab.maximizedBlock : null,
@@ -59,7 +73,7 @@ function cleanWorkspace(workspace) {
     const order = state.paneOrder.filter((pane) => PANES.includes(pane));
     if (order.length) layout.paneOrder = [...new Set(order)];
   }
-  for (const field of ['filesWidth', 'previewWidth', 'gitWidth', 'contextWidth', 'systemWidth']) {
+  for (const field of ['filesWidth', 'previewWidth', 'gitWidth', 'contextWidth', 'browserWidth', 'systemWidth']) {
     if (Number.isFinite(state[field])) layout[field] = state[field];
   }
   return { id: workspace.id, name: workspace.name, state: layout };

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
+import { encodeShiftEnter } from './terminalKeys.mjs';
 
 interface TerminalPaneProps {
   token: string;
@@ -151,6 +152,13 @@ export function TerminalPane({ token, termId, sshId, dockerId, initialCwd }: Ter
       } else {
         ensureConnected();
       }
+    });
+    term.attachCustomKeyEventHandler((event) => {
+      const key = encodeShiftEnter(event);
+      if (key === undefined) return true;
+      event.preventDefault();
+      term.input(key, true);
+      return false;
     });
 
     let wasHidden = false;

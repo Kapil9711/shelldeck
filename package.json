@@ -1,6 +1,6 @@
 {
   "name": "shelldeck",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "Slick Wave-inspired terminal, file explorer, previewer, and SSH (.pem) workspace powered by Node.js and static Next.js.",
   "main": "server/index.js",
   "bin": {
@@ -17,10 +17,11 @@
     "setup": "npm install && npm run build:web && npm link",
     "dev": "npm run build:web && node bin/shelldeck.js",
     "start": "node bin/shelldeck.js",
+    "desktop": "node desktop/launch.js",
     "dev:server": "node server/index.js",
     "build:web": "npm --prefix web install && npm --prefix web run build",
     "prepublishOnly": "npm run build:web",
-    "test": "node --test test/*.test.jss"
+    "test": "node --test test/*.test.js"
   },
   "keywords": [
     "terminal",
@@ -36,11 +37,15 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
+    "bonjour-service": "^1.4.4",
     "express": "^4.21.2",
     "mongodb": "^6.22.0",
     "node-pty": "^1.0.0",
     "open": "^10.1.0",
     "ssh2": "^1.16.0",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^42.11.18"
   }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2, Database, Download, Upload } from 'lucide-react';
+import { restoreBrowserUrls } from '@/features/browser/restoreBrowserUrls.mjs';
 import { EXPLORER_HIDDEN_KEY, EXPLORER_SORT_KEY, normalizeExplorerSort } from '@/features/files/explorerPreferences';
 import { mongoRequest, saveMongoWorkspace, type Connection, type Snapshot, type WorkspaceIndex } from './mongoWorkspaceClient';
 import styles from './MongoWorkspaceSettings.module.css';
@@ -17,7 +18,11 @@ function restoreSnapshot(snapshot: Snapshot) {
     const local = Array.isArray(current?.list)
       ? current.list.find((item) => item?.id === workspace.id && item.name === workspace.name)
       : undefined;
-    return { ...workspace, password: local?.password };
+    return {
+      ...workspace,
+      password: local?.password,
+      state: restoreBrowserUrls(workspace.state, local?.state),
+    };
   });
   const updates = [
     ['shelldeck:workspaces', JSON.stringify({ activeId: snapshot.workspaces.activeId, list })],

@@ -75,6 +75,9 @@ async function connectSsh(opts) {
   });
 
   sshSessions.set(opts.id, { conn, label: `${opts.username}@${opts.host}:${connectConfig.port}` });
+  conn.once('close', () => {
+    if (sshSessions.get(opts.id)?.conn === conn) sshSessions.delete(opts.id);
+  });
   return { id: opts.id, label: `${opts.username}@${opts.host}:${connectConfig.port}` };
 }
 
@@ -90,7 +93,8 @@ async function connectSsh(opts) {
 function attachSshShell(sessionId, ws, cwd, termId, skipHistory = false) {
   const session = sshSessions.get(sessionId);
   if (!session) {
-    ws.send(JSON.stringify({ type: 'data', data: '\r\n[ShellDeck] SSH session not found.\r\n' }));
+    ws.send(JSON.stringify({ type: 'data', data: '\r\n[ShellDeck] SSH session expired. Use SSH Quick Connect to reconnect.\r\n' }));
+    ws.send(JSON.stringify({ type: 'exit', exitCode: 1 }));
     ws.close();
     return;
   }

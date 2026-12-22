@@ -28,7 +28,8 @@ const {
 } = require('./features/git/gitService');
 const { readContext, appendContext, clearContext, appendCompressedLog } = require('./features/context/contextService');
 const { readGlobalRules, writeGlobalRules } = require('./features/context/rulesService');
-const { listLanDevices } = require('./features/system/networkDevices');
+const { createLanInventory } = require('./features/system/lanInventory');
+const { listLocalPorts } = require('./features/system/localPorts');
 const { createMongoWorkspace } = require('./features/system/mongoWorkspace');
 
 /**
@@ -47,6 +48,7 @@ async function startServer() {
     next();
   });
   const mongoWorkspace = createMongoWorkspace();
+  const lanInventory = createLanInventory();
   app.use('/api/state/mongodb', mongoWorkspace.router);
   app.use(express.json());
 
@@ -488,35 +490,16 @@ async function startServer() {
       }
     }
 
-    execFile('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'], (err, stdout, stderr) => {
-      if (err) {
-        if (err.code === 1 && !stdout && !stderr) return res.json({ ports: [] });
-        return res.status(503).json({ error: 'Could not read local ports.' });
-      }
-      const seen = new Set();
-      const ports = [];
-      for (const line of stdout.split('\n').slice(1)) {
-        const parts = line.trim().split(/\s+/);
-        if (parts.length < 9) continue;
-        const command = parts[0];
-        const pid = Number(parts[1]);
-        const addr = parts[8];
-        const m = addr.match(/:(\d+)$/);
-        if (m) {
-          const port = Number(m[1]);
-          if (!seen.has(port)) {
-            seen.add(port);
-            ports.push({ port, command, pid });
-          }
-        }
-      }
-      res.json({ ports: ports.sort((a, b) => a.port - b.port) });
-    });
+    try {
+      res.json({ ports: await listLocalPorts() });
+    } catch {
+      res.status(503).json({ error: 'Could not read local ports.' });
+    }
   });
 
   app.get('/api/network/devices', async (_req, res) => {
     try {
-      res.json({ devices: await listLanDevices() });
+      res.json({ devices: await lanInventory.read() });
     } catch {
       res.status(503).json({ error: 'Could not read local network devices.' });
     }
@@ -718,7 +701,10 @@ async function startServer() {
   app.use(express.static(staticDir));
 
   const server = http.createServer(app);
-  server.once('close', () => { void mongoWorkspace.close(); });
+  server.once('close', () => {
+    lanInventory.close();
+    void mongoWorkspace.close();
+  });
   const wss = new WebSocketServer({ noServer: true });
 
   server.on('upgrade', (req, socket, head) => {

@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BookOpen, Columns2, Cpu, FileDown, FileText, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
+import { Activity, BookOpen, Columns2, Cpu, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
 import { WidgetBar } from '@/shared/WidgetBar';
 import { FileExplorer } from '@/features/files/FileExplorer';
-import { FilePreview, PreviewData } from '@/features/files/FilePreview';
+import { ExplorerPlacement } from '@/features/files/ExplorerPlacement';
+import { PreviewData } from '@/features/files/FilePreview';
+import { FilePreviewDialog } from '@/features/files/FilePreviewDialog';
 import { SshModal } from '@/features/ssh/SshModal';
+import { readSshReloadState, saveSshReloadState } from '@/features/ssh/sshReloadState.mjs';
 import { SystemWidget } from '@/features/system/SystemWidget';
 import { ProcessesPanel } from '@/features/system/ProcessesPanel';
 import { NetworkPanel } from '@/features/system/NetworkPanel';
@@ -26,6 +29,10 @@ const TerminalPane = dynamic(
   () => import('@/features/terminal/TerminalPane').then((m) => m.TerminalPane),
   { ssr: false }
 );
+
+const DEFAULT_PANE_ORDER = ['scripts', 'terminal', 'files', 'git', 'context', 'rules', 'browser', 'processes', 'system'] as const;
+type WorkspacePane = (typeof DEFAULT_PANE_ORDER)[number];
+type ResizablePane = Exclude<WorkspacePane, 'terminal'>;
 
 interface FileExplorerPane {
   id: string;
@@ -105,11 +112,13 @@ interface TabState extends WorkspaceTab {
   scriptsTermId: string | null;
   showSystem: boolean;
   preview: PreviewData | null;
+  previewExplorer?: { id: string; path: string };
   openPreviews?: PreviewData[];
   maximizedBlock: string | null;
 }
 
 export default function HomePage() {
+  const [previewExplorerSlot, setPreviewExplorerSlot] = useState<HTMLElement | null>(null);
   const [token, setToken] = useState('');
   const [termCwds, setTermCwds] = useState<Record<string, string>>({});
   const [termMeta, setTermMeta] = useState<Record<string, { isGit: boolean; hasPackageJson: boolean }>>({});
@@ -147,7 +156,6 @@ export default function HomePage() {
   const [activeBlock, setActiveBlock] = useState<string>('term-1');
 
   const [filesWidth, setFilesWidth] = useState(270);
-  const [previewWidth, setPreviewWidth] = useState(360);
   const [gitWidth, setGitWidth] = useState(280);
   const [contextWidth, setContextWidth] = useState(300);
   const [rulesWidth, setRulesWidth] = useState(320);
@@ -157,22 +165,11 @@ export default function HomePage() {
   const [systemWidth, setSystemWidth] = useState(240);
   const [hydrated, setHydrated] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [paneOrder, setPaneOrder] = useState<Array<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'>>([
-    'scripts',
-    'terminal',
-    'preview',
-    'files',
-    'git',
-    'context',
-    'rules',
-    'browser',
-    'processes',
-    'system',
-  ]);
-  const dragPaneRef = useRef<'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system' | null>(null);
-  const draggingRef = useRef<{ target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system'; startX: number; startW: number; sign: 1 | -1 } | null>(null);
+  const [paneOrder, setPaneOrder] = useState<WorkspacePane[]>([...DEFAULT_PANE_ORDER]);
+  const dragPaneRef = useRef<WorkspacePane | null>(null);
+  const draggingRef = useRef<{ target: ResizablePane; startX: number; startW: number; sign: 1 | -1 } | null>(null);
 
-  const movePane = (target: 'terminal' | 'preview' | 'files' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system') => {
+  const movePane = (target: WorkspacePane) => {
     const src = dragPaneRef.current;
     dragPaneRef.current = null;
     if (!src || src === target) return;
@@ -185,7 +182,8 @@ export default function HomePage() {
   };
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
-  const visibleExplorers = activeTab.fileExplorers.filter((pane) => !activeTab.maximizedBlock || activeTab.maximizedBlock === pane.id);
+  const visibleExplorers = paneOrder.includes('files') ? activeTab.fileExplorers.filter((pane) => !activeTab.maximizedBlock || activeTab.maximizedBlock === pane.id) : [];
+  const previewExplorer = visibleExplorers.find((pane) => pane.id === activeTab.previewExplorer?.id);
   const shortcutExplorer = visibleExplorers.find((pane) => pane.id === activeBlock) ?? visibleExplorers[0];
   const shortcutBlocked = Boolean(activeTab.preview || activeTab.showNetwork || activeTab.showProcesses ||
     showPalette || showWorkspaceModal || showSshModal || showDockerModal || showSettingsModal);
@@ -290,19 +288,25 @@ export default function HomePage() {
           const activeWs = parsed.list.find((w: { id: string }) => w.id === targetId) || parsed.list[0];
           const data = activeWs.state || {};
           if (Array.isArray(data.tabs) && data.tabs.length > 0) {
+            const sshSessions = readSshReloadState(() => window.sessionStorage, activeWs.id);
             setTabs(
               data.tabs.map((t: TabState & { terminalIds?: string[] }) => ({
                 ...t,
-                sshSession: null,
+                sshSession: sshSessions.get(t.id) ?? null,
+                maximizedBlock: t.maximizedBlock === 'preview' ? null : t.maximizedBlock,
                 termTree: t.termTree || { type: 'leaf', id: t.terminalIds?.[0] || 'term-1' },
                 gitPanes: Array.isArray(t.gitPanes) ? t.gitPanes : [],
               }))
             );
           }
           if (data.activeTabId) setActiveTabId(data.activeTabId);
-          if (Array.isArray(data.paneOrder)) setPaneOrder(data.paneOrder);
+          if (Array.isArray(data.paneOrder)) {
+            const order = (data.paneOrder as unknown[]).filter((pane): pane is WorkspacePane =>
+              DEFAULT_PANE_ORDER.some((defaultPane) => defaultPane === pane)
+            );
+            if (order.length) setPaneOrder(order);
+          }
           if (typeof data.filesWidth === 'number') setFilesWidth(data.filesWidth);
-          if (typeof data.previewWidth === 'number') setPreviewWidth(data.previewWidth);
           if (typeof data.gitWidth === 'number') setGitWidth(data.gitWidth);
           if (typeof data.contextWidth === 'number') setContextWidth(data.contextWidth);
           if (typeof data.browserWidth === 'number') setBrowserWidth(data.browserWidth);
@@ -324,6 +328,7 @@ export default function HomePage() {
             data.tabs.map((t: TabState & { terminalIds?: string[] }) => ({
               ...t,
               sshSession: null,
+              maximizedBlock: t.maximizedBlock === 'preview' ? null : t.maximizedBlock,
               termTree: t.termTree || { type: 'leaf', id: t.terminalIds?.[0] || 'term-1' },
               gitPanes: Array.isArray(t.gitPanes) ? t.gitPanes : [],
             }))
@@ -344,28 +349,39 @@ export default function HomePage() {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      const currentState = {
-        tabs: tabs.map((t) => ({ ...t, sshSession: null })),
-        activeTabId,
-        paneOrder,
-        filesWidth,
-        previewWidth,
-        gitWidth,
-        contextWidth,
-        browserWidth,
-        systemWidth,
-      };
-      const updated = workspaces.some((w) => w.id === activeWorkspaceId)
-        ? workspaces.map((w) => (w.id === activeWorkspaceId ? { ...w, state: currentState } : w))
-        : [...workspaces, { id: activeWorkspaceId, name: activeWorkspaceId, state: currentState }];
+      saveSshReloadState(window.sessionStorage, activeWorkspaceId, tabs);
+    } catch {
+      // Browser storage can be unavailable.
+    }
+  }, [hydrated, activeWorkspaceId, tabs]);
+
+  const workspaceIndex = useMemo(() => {
+    const currentState = {
+      tabs: tabs.map((t) => ({ ...t, sshSession: null })),
+      activeTabId,
+      paneOrder,
+      filesWidth,
+      gitWidth,
+      contextWidth,
+      browserWidth,
+      systemWidth,
+    };
+    return workspaces.some((w) => w.id === activeWorkspaceId)
+      ? workspaces.map((w) => (w.id === activeWorkspaceId ? { ...w, state: currentState } : w))
+      : [...workspaces, { id: activeWorkspaceId, name: activeWorkspaceId, state: currentState }];
+  }, [activeWorkspaceId, workspaces, tabs, activeTabId, paneOrder, filesWidth, gitWidth, contextWidth, browserWidth, systemWidth]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
       localStorage.setItem(
         'shelldeck:workspaces',
-        JSON.stringify({ activeId: activeWorkspaceId, list: updated })
+        JSON.stringify({ activeId: activeWorkspaceId, list: workspaceIndex })
       );
     } catch {
       // Ignore quota errors
     }
-  }, [hydrated, activeWorkspaceId, workspaces, tabs, activeTabId, paneOrder, filesWidth, previewWidth, gitWidth, contextWidth, browserWidth, systemWidth]);
+  }, [hydrated, activeWorkspaceId, workspaceIndex]);
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
@@ -380,7 +396,6 @@ export default function HomePage() {
       const maxW = Math.max(140, window.innerWidth - 80);
       const next = Math.max(140, Math.min(maxW, startW + (e.clientX - startX) * sign));
       if (target === 'files') setFilesWidth(next);
-      else if (target === 'preview') setPreviewWidth(next);
       else if (target === 'git') setGitWidth(next);
       else if (target === 'context') setContextWidth(next);
       else if (target === 'rules') setRulesWidth(next);
@@ -402,9 +417,9 @@ export default function HomePage() {
     };
   }, []);
 
-  const startResize = (target: 'files' | 'preview' | 'git' | 'context' | 'rules' | 'browser' | 'processes' | 'scripts' | 'system', e: React.MouseEvent, sign: 1 | -1) => {
+  const startResize = (target: ResizablePane, e: React.MouseEvent, sign: 1 | -1) => {
     e.preventDefault();
-    const widthMap = { files: filesWidth, preview: previewWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, processes: processesWidth, scripts: scriptsWidth, system: systemWidth };
+    const widthMap = { files: filesWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, processes: processesWidth, scripts: scriptsWidth, system: systemWidth };
     draggingRef.current = {
       target,
       startX: e.clientX,
@@ -572,7 +587,7 @@ export default function HomePage() {
     setActiveBlock(id);
   };
 
-  const openFilePreview = async (filePath: string, sudo = false) => {
+  const openFilePreview = async (filePath: string, sudo = false, source?: TabState['previewExplorer']) => {
     if (!token) return;
     const candidates = [filePath];
     if (!/\.[a-zA-Z0-9]+$/.test(filePath)) {
@@ -613,10 +628,9 @@ export default function HomePage() {
         const nextOpen = exists
           ? existing.map((p) => (p.path === data!.path ? data! : p))
           : [...existing, data!];
-        return { ...t, preview: data, openPreviews: nextOpen };
+        return { ...t, preview: data, openPreviews: nextOpen, previewExplorer: source ?? t.previewExplorer };
       })
     );
-    setActiveBlock('preview');
   };
 
   const handleSelectFile = (filePath: string) => {
@@ -641,7 +655,6 @@ export default function HomePage() {
     });
     if (res.ok) {
       updateActiveTab({ preview: await res.json(), maximizedBlock: null });
-      setActiveBlock('preview');
     }
   };
 
@@ -929,69 +942,6 @@ export default function HomePage() {
               );
             }
 
-            if (paneType === 'preview' && activeTab.preview && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'preview')) {
-              const isMax = activeTab.maximizedBlock === 'preview';
-              const isLeft = paneOrder.indexOf('preview') < paneOrder.indexOf('terminal');
-              return (
-                <div
-                  key="preview-group"
-                  style={{
-                    display: 'flex',
-                    height: '100%',
-                    flexShrink: isMax ? 1 : 0,
-                    flex: isMax ? 1 : undefined,
-                    width: isMax ? '100%' : undefined,
-                  }}
-                >
-                  {!isMax && !isLeft && (
-                    <div style={resizerStyle} onMouseDown={(e) => startResize('preview', e, -1)} />
-                  )}
-                  <div
-                    style={{
-                      width: isMax ? '100%' : previewWidth,
-                      flex: isMax ? 1 : undefined,
-                      flexShrink: isMax ? 1 : 0,
-                      height: '100%',
-                    }}
-                  >
-                    <BlockFrame
-                      title={activeTab.preview.name}
-                      icon={<FileText size={13} color="var(--accent-blue)" />}
-                      active={activeBlock === 'preview'}
-                      maximized={activeTab.maximizedBlock === 'preview'}
-                      draggableHeader
-                      onHeaderDragStart={() => {
-                        dragPaneRef.current = 'preview';
-                      }}
-                      onHeaderDrop={() => movePane('preview')}
-                      onFocus={() => setActiveBlock('preview')}
-                      onToggleMaximize={() =>
-                        updateActiveTab({
-                          maximizedBlock: activeTab.maximizedBlock === 'preview' ? null : 'preview',
-                        })
-                      }
-                      onClose={() =>
-                        updateActiveTab({
-                          preview: null,
-                          maximizedBlock: activeTab.maximizedBlock === 'preview' ? null : activeTab.maximizedBlock,
-                        })
-                      }
-                    >
-                      <FilePreview
-                        preview={activeTab.preview}
-                        token={token}
-                        onClose={() => updateActiveTab({ preview: null })}
-                        onUpdated={(next) => updateActiveTab({ preview: next })}
-                      />
-                    </BlockFrame>
-                  </div>
-                  {!isMax && isLeft && (
-                    <div style={resizerStyle} onMouseDown={(e) => startResize('preview', e, 1)} />
-                  )}
-                </div>
-              );
-            }
-
             if (paneType === 'files') {
               const isLeft = paneOrder.indexOf('files') < paneOrder.indexOf('terminal');
               return activeTab.fileExplorers.map((pane) => {
@@ -1043,16 +993,24 @@ export default function HomePage() {
                           })
                         }
                       >
-                        <FileExplorer
-                          token={token}
-                          sshId={activeTab.sshSession?.id || null}
-                          initialPath={pane.initialPath}
-                          mode={pane.initialPath ? 'tree' : 'browser'}
-                          findRequested={findExplorer === pane.id && !shortcutBlocked}
-                          onFindHandled={() => setFindExplorer(null)}
-                          onFocus={() => setActiveBlock(pane.id)}
-                          onSelectFile={openFilePreview}
-                        />
+                        <ExplorerPlacement destination={isCurrentTab && previewExplorer?.id === pane.id ? previewExplorerSlot : null}>
+                          <FileExplorer
+                            token={token}
+                            active={isCurrentTab}
+                            sshId={activeTab.sshSession?.id || null}
+                            initialPath={pane.initialPath}
+                            mode={pane.initialPath ? 'tree' : 'browser'}
+                            findRequested={findExplorer === pane.id && !shortcutBlocked}
+                            onFindHandled={() => setFindExplorer(null)}
+                            onFocus={() => setActiveBlock(pane.id)}
+                            onPathChange={(path) => setTabs((previous) => previous.map((tab) =>
+                              tab.id === activeTab.id && tab.previewExplorer?.id === pane.id && tab.previewExplorer.path !== path
+                                ? { ...tab, previewExplorer: { id: pane.id, path } }
+                                : tab
+                            ))}
+                            onSelectFile={(path, sudo, root) => openFilePreview(path, sudo, { id: pane.id, path: root })}
+                          />
+                        </ExplorerPlacement>
                     </BlockFrame>
                   </div>
                   {!isMax && isLeft && (
@@ -1581,7 +1539,7 @@ export default function HomePage() {
             ],
             activeTabId: 'tab-1',
           };
-          setWorkspaces((prev) => [...prev, { id, name, password, state: freshState }]);
+          setWorkspaces([...workspaceIndex, { id, name, password, state: freshState }]);
           setActiveWorkspaceId(id);
           setTabs(freshState.tabs as TabState[]);
           setActiveTabId('tab-1');
@@ -1590,6 +1548,8 @@ export default function HomePage() {
           const target = workspaces.find((w) => w.id === id);
           if (!target) return false;
           if (target.password && target.password !== passwordAttempt) return false;
+          if (id === activeWorkspaceId) return true;
+          setWorkspaces(workspaceIndex);
           setActiveWorkspaceId(id);
           const st = target.state as { tabs?: TabState[]; activeTabId?: string };
           if (Array.isArray(st?.tabs) && st.tabs.length > 0) {
@@ -1621,7 +1581,7 @@ export default function HomePage() {
           const target = workspaces.find((w) => w.id === id);
           if (!target) return false;
           if (target.password && target.password !== passwordAttempt) return false;
-          const next = workspaces.filter((w) => w.id !== id);
+          const next = workspaceIndex.filter((w) => w.id !== id);
           setWorkspaces(next);
           if (activeWorkspaceId === id) {
             const fallback = next[0];
@@ -1791,7 +1751,15 @@ export default function HomePage() {
               active
               onClose={() => updateActiveTab({ showNetwork: false })}
             >
-              <NetworkPanel token={token} sshId={activeTab.sshSession?.id || null} />
+              <NetworkPanel
+                token={token}
+                sshId={activeTab.sshSession?.id}
+                onOpenUrl={(browserUrl) => {
+                  setPaneOrder((order) => order.includes('browser') ? order : [...order, 'browser']);
+                  updateActiveTab({ browserUrl, showBrowser: true, showNetwork: false, maximizedBlock: 'browser' });
+                  setActiveBlock('browser');
+                }}
+              />
             </BlockFrame>
           </div>
         </div>
@@ -1842,149 +1810,26 @@ export default function HomePage() {
       )}
 
       {activeTab.preview && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 120,
-            background: 'rgba(5, 8, 12, 0.6)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 18,
-          }}
-        >
-          <div
-            style={{
-              width: '96vw',
-              height: '94vh',
-              minWidth: 360,
-              minHeight: 300,
-              maxWidth: '98vw',
-              maxHeight: '97vh',
-              resize: 'both',
-              background: 'var(--bg-panel)',
-              border: '1px solid var(--border)',
-              borderRadius: 10,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
-            }}
-          >
-            <BlockFrame
-              title={activeTab.preview.path}
-              icon={<FileText size={13} color="var(--accent-blue)" />}
-              active
-              onClose={() => updateActiveTab({ preview: null })}
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%', overflow: 'hidden' }}>
-                {(() => {
-                  const openList = activeTab.openPreviews?.length ? activeTab.openPreviews : [activeTab.preview];
-                  return (
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'stretch',
-                        gap: 4,
-                        padding: '6px 10px 0 10px',
-                        background: 'var(--bg-panel)',
-                        borderBottom: '1px solid var(--border)',
-                        overflowX: 'auto',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {openList.map((file) => {
-                        const isActive = file.path === activeTab.preview?.path;
-                        return (
-                          <div
-                            key={file.path}
-                            onClick={() => updateActiveTab({ preview: file })}
-                            title={file.path}
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: '6px 12px',
-                              fontSize: 12,
-                              fontWeight: isActive ? 600 : 400,
-                              borderRadius: '7px 7px 0 0',
-                              cursor: 'pointer',
-                              whiteSpace: 'nowrap',
-                              background: isActive ? 'var(--bg-root)' : 'transparent',
-                              color: isActive ? 'var(--text-primary)' : 'var(--text-muted)',
-                              border: isActive ? '1px solid var(--border)' : '1px solid transparent',
-                              borderTop: isActive ? '2px solid var(--accent)' : '2px solid transparent',
-                              borderBottom: isActive ? '1px solid var(--bg-root)' : 'none',
-                              marginBottom: isActive ? -1 : 0,
-                              transition: 'background 0.12s ease, color 0.12s ease',
-                            }}
-                          >
-                            <FileText size={12} color={isActive ? 'var(--accent-blue)' : 'var(--text-muted)'} />
-                            <span>{file.name}</span>
-                            <button
-                              type="button"
-                              aria-label={`Close ${file.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const nextOpen = openList.filter((p) => p.path !== file.path);
-                                const nextActive =
-                                  activeTab.preview?.path === file.path
-                                    ? nextOpen[nextOpen.length - 1] || null
-                                    : activeTab.preview;
-                                updateActiveTab({ openPreviews: nextOpen, preview: nextActive });
-                              }}
-                              style={{
-                                background: 'transparent',
-                                border: 'none',
-                                color: 'inherit',
-                                opacity: isActive ? 0.85 : 0.55,
-                                cursor: 'pointer',
-                                fontSize: 14,
-                                lineHeight: 1,
-                                padding: '0 2px',
-                                borderRadius: 4,
-                              }}
-                            >
-                              ×
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-                <div style={{ flex: 1, overflow: 'hidden' }}>
-                  <FilePreview
-                    preview={activeTab.preview}
-                    token={token}
-                    sshId={activeTab.sshSession?.id || null}
-                    onClose={() => updateActiveTab({ preview: null })}
-                    onOpenFile={(filePath) => {
-                      void openFilePreview(filePath).catch(() => {});
-                    }}
-                    onUpdated={(next) =>
-                      setTabs((prev) =>
-                        prev.map((t) =>
-                          t.id === activeTab.id
-                            ? {
-                                ...t,
-                                preview: next,
-                                openPreviews: (t.openPreviews || []).map((p) =>
-                                  p.path === next.path ? next : p
-                                ),
-                              }
-                            : t
-                        )
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            </BlockFrame>
-          </div>
-        </div>
+        <FilePreviewDialog
+          preview={activeTab.preview}
+          openPreviews={activeTab.openPreviews}
+          token={token}
+          sshId={activeTab.sshSession?.id}
+          explorerRoot={previewExplorer ? activeTab.previewExplorer?.path : undefined}
+          explorerSlot={previewExplorer ? setPreviewExplorerSlot : undefined}
+          onBrowseFile={openFilePreview}
+          onClose={() => updateActiveTab({ preview: null })}
+          onSelect={(preview) => updateActiveTab({ preview })}
+          onCloseFile={(openPreviews, preview) => updateActiveTab({ openPreviews, preview })}
+          onOpenFile={(filePath) => { void openFilePreview(filePath).catch(() => {}); }}
+          onUpdated={(next) =>
+            setTabs((prev) => prev.map((tab) => tab.id !== activeTab.id ? tab : {
+              ...tab,
+              preview: tab.preview?.path === next.path ? next : tab.preview,
+              openPreviews: tab.openPreviews?.map((file) => file.path === next.path ? next : file),
+            }))
+          }
+        />
       )}
     </div>
   );

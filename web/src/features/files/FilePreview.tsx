@@ -61,7 +61,6 @@ interface FilePreviewProps {
   preview: PreviewData | null;
   token?: string;
   sshId?: string | null;
-  onClose: () => void;
   onUpdated?: (next: PreviewData) => void;
   onOpenFile?: (filePath: string) => void;
 }

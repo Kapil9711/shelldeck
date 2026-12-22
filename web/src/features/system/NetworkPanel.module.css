@@ -82,25 +82,54 @@
 
 .body { padding: 12px; }
 
-.ports {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  text-align: left;
+.portSections {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
 }
 
-.ports th {
+.ports { list-style: none; }
+.ports li { padding: 8px 0; }
+.ports li + li { border-top: 1px solid var(--border); }
+
+.endpoint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  min-width: 0;
+}
+
+.url {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--accent-blue);
+  font: 12px/1.5 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+  text-underline-offset: 3px;
+}
+
+.url:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+
+.copyStatus {
+  width: 100%;
   color: var(--text-muted);
   font-size: 11px;
-  font-weight: 600;
 }
 
-.ports th:first-child { width: 82px; }
-.ports th:last-child { width: 58px; }
-.ports th:last-child, .ports td:last-child { text-align: right; }
-.ports td, .ports th { padding: 8px 4px; }
-.ports td { border-top: 1px solid var(--border); }
-.ports td:last-child { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.portDetails {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 5px;
+}
+
+.portDetails > span:not(.command) { flex: none; }
 
 .command,
 .identity strong {
@@ -167,9 +196,7 @@
 }
 
 .results {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
+  display: grid;
   gap: 5px;
   padding-top: 8px;
   margin-top: 8px;

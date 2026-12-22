@@ -16,10 +16,11 @@ function snapshot() {
     version: 1,
     workspaces: { activeId: 'home', list: [{
       id: 'home', name: 'Home', password: 'local-only',
-      state: { activeTabId: 'tab', tabs: [{
+      state: { activeTabId: 'tab', browserWidth: 640, tabs: [{
         id: 'tab', title: 'Project', termTree: { type: 'leaf', id: 'terminal' },
         fileExplorers: [{ id: 'files', initialPath: '/project' }], gitPanes: [],
         preview: { content: 'local preview' }, sshSession: { id: 'session' }, maximizedBlock: 'preview',
+        showBrowser: true, browserUrl: 'https://pos.example.com/orders?view=open#today',
       }] },
     }] },
     prefs: { theme: 'nord', accent: '#58a6ff' },
@@ -37,9 +38,34 @@ test('workspace snapshots retain layout and remove passwords, SSH sessions and f
   assert.equal(workspace.state.tabs[0].sshSession, null);
   assert.equal(workspace.state.tabs[0].preview, null);
   assert.equal(workspace.state.tabs[0].maximizedBlock, null);
+  assert.equal(workspace.state.tabs[0].browserUrl, 'https://pos.example.com/orders?view=open#today');
+  assert.equal(workspace.state.tabs[0].showBrowser, true);
+  assert.equal(workspace.state.browserWidth, 640);
   assert.deepEqual(cleaned.prefs, { theme: 'nord', accent: '#58a6ff' });
   assert.equal(cleaned.showHidden, true);
   assert.equal(cleaned.fileSort, 'newest');
+});
+
+test('workspace snapshots omit missing, invalid, or credential-bearing browser URLs', () => {
+  for (const value of [undefined, '', 42, 'https://', 'javascript:alert(1)', 'https://user:pass@example.com']) {
+    const input = snapshot();
+    input.workspaces.list[0].state.tabs[0].browserUrl = value;
+    const tab = cleanWorkspaceSnapshot(input).workspaces.list[0].state.tabs[0];
+    assert.equal(Object.hasOwn(tab, 'browserUrl'), false);
+    assert.equal(tab.showBrowser, true);
+  }
+});
+
+test('restoring a legacy backup keeps URLs only from matching local tabs with missing URLs', async () => {
+  const { restoreBrowserUrls } = await import('../web/src/features/browser/restoreBrowserUrls.mjs');
+  const backup = { tabs: [{ id: 'first' }, { id: 'second', browserUrl: 'https://backup.example.com' }, { id: 'new' }] };
+  const local = { tabs: [{ id: 'second', browserUrl: 'https://local.example.com' }, { id: 'first', browserUrl: 'http://localhost:3000' }] };
+  assert.deepEqual(restoreBrowserUrls(backup, local), {
+    tabs: [{ id: 'first', browserUrl: 'http://localhost:3000' }, backup.tabs[1], backup.tabs[2]],
+  });
+  assert.equal(restoreBrowserUrls(backup, null), backup);
+  assert.equal(restoreBrowserUrls(null, local), null);
+  assert.equal(backup.tabs[0].browserUrl, undefined);
 });
 
 test('workspace snapshots reject malformed versions and layouts and permit empty workspace layouts', () => {
@@ -113,6 +139,7 @@ test('MongoDB API authenticates, connects, saves, replaces, and loads state', { 
   assert.equal((await request('snapshot', 'PUT', { snapshot: snapshot() })).status, 200);
   const next = snapshot();
   next.prefs.theme = 'dracula';
+  next.workspaces.list[0].state.tabs[0].browserUrl = 'https://updated.example.com';
   assert.equal((await request('snapshot', 'PUT', { snapshot: next })).status, 200);
   const loaded = await (await request('snapshot')).json();
   assert.deepEqual(loaded.snapshot, JSON.parse(JSON.stringify(cleanWorkspaceSnapshot(next))));
@@ -122,6 +149,7 @@ test('MongoDB API authenticates, connects, saves, replaces, and loads state', { 
     const documents = await client.db().collection('shelldeck_state').find().toArray();
     assert.equal(documents.length, 1);
     assert.equal(documents[0].snapshot.workspaces.list[0].password, undefined);
+    assert.equal(documents[0].snapshot.workspaces.list[0].state.tabs[0].browserUrl, 'https://updated.example.com');
   } finally {
     await client.close();
   }

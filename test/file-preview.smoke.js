@@ -1,0 +1,137 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { createServer } = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: delay } = require('node:timers/promises');
+const { app, BrowserWindow, session } = require('electron');
+const express = require('express');
+const { WebSocketServer } = require('ws');
+
+const profile = mkdtempSync(path.join(os.tmpdir(), 'shelldeck-preview-test-'));
+app.setPath('userData', profile);
+process.on('exit', () => rmSync(profile, { recursive: true, force: true }));
+
+const longName = `${'a-long-filename-'.repeat(12)}.md`;
+const first = { name: longName, path: `/project/docs/${longName}`, kind: 'text', ext: '.md', content: '# Preview fixture' };
+const second = { name: 'other.md', path: '/project/examples/other.md', kind: 'text', ext: '.md', content: '# Other fixture' };
+const child = { name: 'child.md', path: '/project/docs/nested/child.md', kind: 'text', ext: '.md', content: '# Child fixture' };
+
+/** Waits for an asynchronous UI transition with a bounded timeout. */
+async function waitFor(read) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await read()) return;
+    await delay(100);
+  }
+  throw new Error('Timed out waiting for the file preview UI');
+}
+
+/** Runs the production preview/editor with local file and Monaco fixtures. */
+async function smoke() {
+  const web = express();
+  const saved = [];
+  web.use(express.json());
+  web.get('/api/files', (req, res) => res.json(req.query.path === '/project/docs/nested' ? {
+    path: '/project/docs/nested', parent: '/project/docs', entries: [{ ...child, isDirectory: false }],
+  } : {
+    path: '/project/docs', parent: '/project', entries: [
+      { ...first, isDirectory: false }, { name: 'nested', path: '/project/docs/nested', isDirectory: true },
+    ],
+  }));
+  web.get('/api/files/preview', (req, res) => res.json(req.query.path === child.path ? child : first));
+  web.post('/api/files/write', (req, res) => {
+    saved.push(req.body);
+    res.json({ ...second, content: req.body.content });
+  });
+  web.use('/api', (_req, res) => res.json({}));
+  web.use('/monaco', express.static(path.join(__dirname, '../web/node_modules/monaco-editor/min/vs')));
+  web.use(express.static(path.join(__dirname, '../web/out')));
+  const server = createServer(web);
+  const sockets = new WebSocketServer({ server, path: '/ws/terminal' });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await app.whenReady();
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['https://cdn.jsdelivr.net/npm/monaco-editor@*/min/vs/*'] },
+      ({ url }, respond) => respond({ redirectURL: `${origin}/monaco/${url.split('/min/vs/')[1]}` }));
+    const window = new BrowserWindow({ useContentSize: true, width: 1100, height: 750 });
+    const contents = window.webContents;
+    await contents.loadURL(origin);
+    await contents.executeJavaScript(`localStorage.setItem('shelldeck:workspaces', JSON.stringify({
+      activeId: 'home', list: [{ id: 'home', name: 'Home', state: {
+        paneOrder: ['terminal', 'preview', 'files'],
+        tabs: [{
+          id: 'tab-1', title: 'Tab 1', termTree: { type: 'leaf', id: 'term-1' },
+          fileExplorers: [{ id: 'files-1', initialPath: '/project/docs' }],
+          gitPanes: [], openPreviews: [${JSON.stringify(second)}]
+        }]
+      } }]
+    }))`);
+    await contents.loadURL(`${origin}/?token=test`);
+    const findByName = (name) => `[...document.querySelectorAll('button > span')].find((label) => label.textContent === ${JSON.stringify(name)})?.parentElement`;
+    const findFile = findByName(longName);
+    await waitFor(() => contents.executeJavaScript(`Boolean(${findFile})`));
+    await contents.executeJavaScript(`${findByName('nested')}.click()`);
+    await waitFor(() => contents.executeJavaScript(`Boolean(${findByName(child.name)})`));
+    await contents.executeJavaScript(`{ const opener = ${findFile}; window.fixtureOpener = opener; opener.focus(); opener.click(); }`);
+    await waitFor(() => contents.executeJavaScript("Boolean(document.querySelector('dialog[open]'))"));
+    await waitFor(() => contents.executeJavaScript("document.querySelector('dialog aside').contains(window.fixtureOpener)"));
+    assert.equal(await contents.executeJavaScript(`document.querySelector('dialog aside').contains(${findByName(child.name)})`), true);
+
+    for (const [width, height] of [[1100, 750], [330, 420]]) {
+      window.setContentSize(width, height);
+      await waitFor(() => contents.executeJavaScript(`innerWidth === ${width} && innerHeight === ${height}`));
+      const layout = await contents.executeJavaScript(`(() => {
+        const dialog = document.querySelector('dialog[open]');
+        const { x, y, width, height } = dialog.getBoundingClientRect();
+        const close = dialog.querySelector('[aria-label="Close file preview"]').getBoundingClientRect();
+        return { x, y, width, height, closeVisible: close.right <= innerWidth, title: dialog.querySelector('h2').textContent };
+      })()`);
+      assert.deepEqual(layout, { x: 0, y: 0, width, height, closeVisible: true, title: longName });
+    }
+
+    const click = (selector) => contents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await contents.executeJavaScript(`${findByName(child.name)}.click()`);
+    await waitFor(() => contents.executeJavaScript("document.querySelector('dialog h2').textContent === 'child.md'"));
+    assert.equal(await contents.executeJavaScript("document.querySelector('nav [data-active=true]').dataset.outside"), 'false');
+    const outsideTab = "nav [data-outside=true] button[aria-current], nav [data-outside=true] button[title]";
+    await click(outsideTab);
+    await waitFor(() => contents.executeJavaScript(`document.querySelector('dialog h2').textContent === ${JSON.stringify(second.name)}`));
+    assert.equal(await contents.executeJavaScript("document.querySelector('nav [data-active=true]').dataset.outside"), 'true');
+    assert.equal(await contents.executeJavaScript("document.querySelector('dialog aside').contains(window.fixtureOpener)"), true);
+    await contents.executeJavaScript("[...document.querySelectorAll('dialog button')].find((button) => button.textContent === 'Code').click()");
+    await waitFor(() => contents.executeJavaScript("Boolean(window.monaco?.editor.getEditors().some((editor) => editor.getModel()?.uri.path === '/project/examples/other.md'))"));
+    await contents.executeJavaScript(`{
+      const editor = window.monaco.editor.getEditors().find((item) => item.getModel()?.uri.path === '/project/examples/other.md');
+      editor.focus();
+      editor.setSelection(editor.getModel().getFullModelRange());
+    }`);
+    await contents.insertText('# Edited fixture');
+    await waitFor(() => contents.executeJavaScript("window.monaco.editor.getEditors()[0].getValue() === '# Edited fixture'"));
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'S', modifiers: ['meta'] });
+    await waitFor(() => contents.executeJavaScript("document.querySelector('dialog').textContent.includes('Save Changes?')"));
+    await contents.executeJavaScript("[...document.querySelectorAll('dialog button')].find((button) => button.textContent === 'Save').click()");
+    await waitFor(() => saved.length === 1);
+    assert.deepEqual(saved, [{ path: second.path, content: '# Edited fixture' }]);
+    await waitFor(() => contents.executeJavaScript("!document.querySelector('dialog').textContent.includes('Save Changes?')"));
+    await click('button[aria-label="Close other.md"]');
+    await waitFor(() => contents.executeJavaScript("document.querySelector('dialog h2').textContent === 'child.md'"));
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    await waitFor(() => contents.executeJavaScript("!document.querySelector('dialog[open]')"));
+    assert.equal(await contents.executeJavaScript("document.activeElement === window.fixtureOpener"), true);
+    console.log('File preview smoke test passed: original expanded explorer, full viewport, editable outside tab, and focus restored.');
+  } finally {
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+    server.close();
+  }
+}
+
+smoke().then(() => app.exit(0)).catch((error) => {
+  console.error(error);
+  app.exit(1);
+});

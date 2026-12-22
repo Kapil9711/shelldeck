@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type MouseEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 import {
   ArrowUp,
   ChevronDown,
@@ -16,6 +16,30 @@ import {
 import { getFileIcon } from './fileIcons';
 import { FileActionsMenu, FindFileDialog, RenameFileDialog, relativeFilePath } from './FileExplorerActions';
 import { useExplorerPreferences } from './explorerPreferences';
+import { refreshExpandedFolders } from './refreshExpandedFolders.mjs';
+
+const AUTO_REFRESH_MS = 3000;
+
+interface DirectoryListing {
+  path: string;
+  parent: string;
+  entries: FileEntry[];
+  code?: string;
+  error?: string;
+}
+
+/** Fetches a directory listing from the local or SSH file API. */
+async function requestDirectory(token: string, sshId: string | null, target?: string, sudo = false, signal?: AbortSignal) {
+  const params = new URLSearchParams({ token });
+  if (target) params.set('path', target);
+  if (sshId) {
+    params.set('sshId', sshId);
+    if (sudo) params.set('sudo', 'true');
+  }
+  const response = await fetch(`/api/files?${params.toString()}`, { signal, cache: 'no-store' });
+  const data: DirectoryListing = await response.json();
+  return { response, data };
+}
 
 export interface FileEntry {
   name: string;
@@ -29,9 +53,10 @@ interface FileExplorerProps {
   sshId: string | null;
   initialPath?: string;
   mode?: 'browser' | 'tree';
+  active?: boolean;
   findRequested?: boolean;
   onFindHandled?: () => void;
-  onSelectFile: (filePath: string, sudo?: boolean) => void | Promise<void>;
+  onSelectFile: (filePath: string, sudo: boolean, currentPath: string) => void | Promise<void>;
   onPathChange?: (path: string) => void;
   onFocus?: () => void;
 }
@@ -42,6 +67,7 @@ export function FileExplorer({
   sshId,
   initialPath,
   mode = 'browser',
+  active = true,
   findRequested,
   onFindHandled,
   onSelectFile,
@@ -60,36 +86,40 @@ export function FileExplorer({
   const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number; anchor: HTMLButtonElement } | null>(null);
   const [useSudo, setUseSudo] = useState(false);
   const [sudoPrompt, setSudoPrompt] = useState<{ password: string; error: string; retry: () => Promise<void> } | null>(null);
+  const navigationRequest = useRef<AbortController | null>(null);
+  const refreshRequest = useRef<AbortController | null>(null);
+  const refreshPaused = Boolean(creating || renameEntry || sudoPrompt);
   const dismissMenu = useCallback(() => setMenu(null), []);
 
   const loadDir = async (target?: string, sudoOverride?: boolean) => {
     const activeSudo = sudoOverride ?? useSudo;
+    navigationRequest.current?.abort();
+    refreshRequest.current?.abort();
+    const request = new AbortController();
+    navigationRequest.current = request;
     try {
       setError('');
-      const params = new URLSearchParams({ token });
-      if (target) params.set('path', target);
-      if (sshId) {
-        params.set('sshId', sshId);
-        if (activeSudo) params.set('sudo', 'true');
-      }
-      const res = await fetch(`/api/files?${params.toString()}`);
-      const data = await res.json();
-      if (res.status === 403 && data.code === 'SUDO_PASSWORD_REQUIRED') {
+      const { response, data } = await requestDirectory(token, sshId, target, activeSudo, request.signal);
+      if (request.signal.aborted) return;
+      if (response.status === 403 && data.code === 'SUDO_PASSWORD_REQUIRED') {
         setSudoPrompt({ password: '', error: '', retry: () => loadDir(target, activeSudo) });
         return;
       }
-      if (!res.ok) throw new Error(data.error || 'Failed to load directory');
+      if (!response.ok) throw new Error(data.error || 'Failed to load directory');
       setCurrentPath(data.path);
       setParentPath(data.parent);
       setEntries(data.entries);
       onPathChange?.(data.path);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error loading files');
+      if (!request.signal.aborted) setError(err instanceof Error ? err.message : 'Error loading files');
+    } finally {
+      if (navigationRequest.current === request) navigationRequest.current = null;
     }
   };
 
   useEffect(() => {
     if (token) {
+      setCurrentPath('');
       setExpanded({});
       setMenu(null);
       setSearchOpen(false);
@@ -98,8 +128,47 @@ export function FileExplorer({
       setSudoPrompt(null);
       loadDir(mode === 'tree' ? initialPath : initialPath || (sshId ? '/' : undefined), false);
     }
+    return () => navigationRequest.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, sshId, initialPath, mode]);
+
+  useEffect(() => {
+    if (!active || !token || !currentPath || refreshPaused) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+
+    const refresh = async () => {
+      if (document.visibilityState === 'visible' && !navigationRequest.current) {
+        const request = new AbortController();
+        refreshRequest.current = request;
+        try {
+          const list = async (path: string) => {
+            const { response, data } = await requestDirectory(token, sshId, path, useSudo, request.signal);
+            return response.ok ? data.entries : undefined;
+          };
+          const latest = await list(currentPath);
+          if (latest && !request.signal.aborted) {
+            setEntries(latest);
+            const folders = await refreshExpandedFolders(latest, expanded, list, request.signal);
+            if (!request.signal.aborted && Object.keys(folders).length) {
+              setExpanded((previous) => ({ ...previous, ...folders }));
+            }
+          }
+        } catch {
+          // Keep the last successful listing and retry on the next refresh.
+        } finally {
+          if (refreshRequest.current === request) refreshRequest.current = null;
+        }
+      }
+      if (!stopped) timer = setTimeout(refresh, AUTO_REFRESH_MS);
+    };
+    timer = setTimeout(refresh, AUTO_REFRESH_MS);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      refreshRequest.current?.abort();
+    };
+  }, [active, token, sshId, currentPath, useSudo, expanded, refreshPaused]);
 
   useEffect(() => {
     if (!findRequested || !currentPath || !token) return;
@@ -129,7 +198,7 @@ export function FileExplorer({
   async function openFile(filePath: string) {
     try {
       setError('');
-      await onSelectFile(filePath);
+      await onSelectFile(filePath, useSudo, currentPath);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not open the file.');
     }
@@ -163,13 +232,8 @@ export function FileExplorer({
       });
       return;
     }
-    const params = new URLSearchParams({ token, path: folderPath });
-    if (sshId) params.set('sshId', sshId);
-    const res = await fetch(`/api/files?${params.toString()}`);
-    if (res.ok) {
-      const data = await res.json();
-      setExpanded((prev) => ({ ...prev, [folderPath]: data.entries }));
-    }
+    const { response, data } = await requestDirectory(token, sshId, folderPath, useSudo);
+    if (response.ok) setExpanded((prev) => ({ ...prev, [folderPath]: data.entries }));
   };
 
   const DIMMED_NAMES = new Set([
@@ -498,7 +562,7 @@ export function FileExplorer({
         sshId={sshId}
         showHidden={showHidden}
         onClose={() => setSearchOpen(false)}
-        onOpen={(filePath) => onSelectFile(filePath, useSudo)}
+        onOpen={(filePath) => onSelectFile(filePath, useSudo, currentPath)}
       />}
       {sudoPrompt && (
         <div

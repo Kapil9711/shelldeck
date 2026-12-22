@@ -29,14 +29,31 @@ Running `shelldeck` starts a local server on `127.0.0.1:4312` with a random sess
   - Click any file to edit in **Monaco Editor** (`shelldeck-dark` theme) with syntax highlighting and **Save** confirmation, or preview Markdown, HTML, Images, and PDFs.
 - **Git Panel**: View staged/working tree changes, VS Code–style diff modal, commit history checkout, local branch switch/rename/delete, and `.git/config` / `~/.gitconfig` shortcuts.
 - **SSH Quick Connect & Saved Profiles**: Connect with `.pem` keys or passwords, save profiles to `~/.shelldeck/profiles.json`, and browse/edit/run remote processes & ports over SSH.
+- **SSH Reload Recovery**: Reload the ShellDeck browser tab with `Cmd + R` to resume the same remote shell and working directory while the SSH connection is still active. If the connection has expired, use SSH Quick Connect again.
+- **Multiline Terminal Input**: In Codex CLI, press `Shift + Enter` to insert a newline and `Enter` to submit. ShellDeck sends Shift+Enter as a distinct CSI-u key sequence.
 - **Docker Quick-Attach**: List running Docker containers and attach a shell in 1 click.
 - **Shared AI Context & Global Rules**: Share `~/.shelldeck/context.md` (`$SHELLDECK_CONTEXT_FILE`) and edit global rules (`~/.gemini/GEMINI.md` / `~/.codex/AGENTS.md`) locally or over SSH, plus compress & save terminal logs.
 - **Processes & Network**: Inspect running processes (threads, listening ports, command, environment) and scan local Wi-Fi/LAN devices.
+  - **Network & Open Ports** lists local TCP listeners and bound UDP sockets visible to ShellDeck. TCP rows have copyable HTTP URLs that open in the Browser pane, which can be closed with **×**. Wildcard bindings use the matching loopback IP. For HTTPS services, change the scheme in the Browser address bar.
+  - Opening **Network & Open Ports** starts background LAN discovery for the life of the ShellDeck server. The LAN list includes names, IP addresses, MAC addresses and interfaces when available. Devices that advertise HTTP or HTTPS over Bonjour appear with copyable Browser links. **Scan ports** remains a manual per-device check for common ports.
 - **Command Palette (`Cmd + K`)**: Fast keyboard switcher for tabs, panels, SSH, and Docker.
 - **MongoDB workspace backup**: In **Settings**, enter a MongoDB connection string and select **Connect**. Once the Connected badge appears, **Save state** replaces the snapshot in the selected database. **Load state** opens a ShellDeck confirmation dialog before replacing the local workspace layout, appearance, and hidden-file preference.
   - The database icon in the top header saves the same snapshot without opening Settings.
+  - The Browser pane remembers the last URL opened from its address bar for each workspace tab. **Save state** includes that URL in MongoDB, and **Load state** restores it. If an older backup is missing a URL, ShellDeck keeps the URL from the matching local tab when available.
   - ShellDeck uses the database in the connection string, or `shelldeck` if the string omits it. The database user needs read and write access to `shelldeck_state`.
   - The connection string stays in memory until ShellDeck restarts. Backups exclude workspace passwords, SSH sessions, and file previews. Loading preserves the passwords of matching local workspaces.
+
+## File explorer and editor
+
+The visible file explorer refreshes its current directory and expanded folders automatically. Changes made by terminal commands such as `git checkout` appear without pressing Refresh.
+
+Open a file to use the full ShellDeck window for previewing or editing. The explorer that opened the file moves to the left, keeping its current folder and expanded folders. On the right, the tab strip highlights the selected file and dims files outside the current folder and its subfolders. Dimmed tabs can still be selected, edited, saved, and closed. Press **Esc** or use the header’s close button to return to the workspace.
+
+## Gemini in ShellDeck Desktop
+
+On macOS with Node.js 22.12 or later, run `npm install`, `npm run build:web`, and `npm run desktop` from the repository. The desktop launcher reuses an existing local ShellDeck server when available and keeps desktop browser data in its own profile.
+
+Press **Cmd+G** from any workspace to open Gemini at the full size of the ShellDeck window. Press **Cmd+G** again, or use **View → Show or Hide Gemini**, to hide it and return focus to your workspace. Reopening the view resumes the same page. If Google disallows sign-in in the desktop view, open Gemini in your regular browser to use your signed-in session.
 
 ## Environment Variables
 - `PORT` — Server port (default: `4312`)
