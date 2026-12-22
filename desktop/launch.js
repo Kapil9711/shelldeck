@@ -4,7 +4,6 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const electron = require('electron');
 const { getConfig } = require('../server/config/env');
 
 /** Reuses the running local workspace server after checking its authenticated health endpoint. */
@@ -26,6 +25,12 @@ async function findServer() {
 
 /** Starts Electron from Node so the existing backend can use its Node-native PTY dependency. */
 async function launch() {
+  let electron;
+  try {
+    electron = require('electron');
+  } catch (error) {
+    throw new Error('ShellDeck Desktop requires Electron. Install ShellDeck with optional dependencies enabled.', { cause: error });
+  }
   const url = await findServer() || (await require('../server').startServer()).url;
   const child = spawn(electron, [path.join(__dirname, 'main.js')], {
     env: { ...process.env, SHELLDECK_DESKTOP_URL: url },
@@ -38,7 +43,4 @@ async function launch() {
   });
 }
 
-launch().catch((error) => {
-  console.error('Could not launch ShellDeck Desktop:', error.message);
-  process.exit(1);
-});
+module.exports = { launch };

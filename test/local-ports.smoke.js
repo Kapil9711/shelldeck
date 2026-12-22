@@ -49,7 +49,12 @@ async function smoke() {
   });
 
   const web = express();
-  web.get('/api/ports', async (_req, res) => res.json({ ports: await listLocalPorts() }));
+  web.get('/api/ports', async (_req, res) => res.json({ ports: [
+    ...(await listLocalPorts()),
+    { port: 32585, command: 'Legacy fixture', pid: 1 },
+    { port: 80, command: 'LAN fixture', pid: 1, address: '*:80', protocol: 'TCP',
+      family: 'IPv4', url: 'http://127.0.0.1:80', lanUrls: ['http://192.168.1.1:80'] },
+  ] }));
   web.get('/api/network/devices', async (_req, res) => res.json({ devices: await inventory.read() }));
   web.use('/api', (_req, res) => res.json({}));
   web.use(express.static(path.join(__dirname, '../web/out')));
@@ -72,12 +77,13 @@ async function smoke() {
     await contents.loadURL(`${origin}/?token=test`);
     const urlLink = `document.querySelector(${JSON.stringify(`section[aria-label="Local ports"] a[href="${target}"]`)})`;
     await waitFor(() => contents.executeJavaScript(`Boolean(${urlLink})`));
+    assert.equal(await contents.executeJavaScript("Boolean(document.querySelector('section[aria-label=\"Local ports\"] a[href=\"http://127.0.0.1:32585\"]'))"), true);
     await contents.executeJavaScript(`Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: async (text) => { window.copiedUrl = text; } }
     })`);
-    await contents.executeJavaScript(`document.querySelector(${JSON.stringify(`button[aria-label="Copy ${target}"]`)}).click()`);
+    await contents.executeJavaScript("document.querySelector('button[aria-label=\"Copy http://192.168.1.1:80\"]').click()");
     await waitFor(() => contents.executeJavaScript("Array.from(document.querySelectorAll('[role=status]')).some((item) => item.textContent === 'Copied')"));
-    assert.equal(await contents.executeJavaScript('window.copiedUrl'), target);
+    assert.equal(await contents.executeJavaScript('window.copiedUrl'), 'http://192.168.1.1:80');
     await contents.executeJavaScript(`${urlLink}.click()`);
     await waitFor(() => contents.mainFrame.frames.some((frame) => frame.url === `${target}/`));
     assert.match(await contents.mainFrame.frames.find((frame) => frame.url === `${target}/`).executeJavaScript('document.body.textContent'), /Local HTTP fixture/);

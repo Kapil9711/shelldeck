@@ -116,6 +116,10 @@ function spawnDaemon() {
 (async () => {
   try {
     const arg = process.argv[2];
+    if (arg === 'desktop') {
+      await require('../desktop/launch').launch();
+      return;
+    }
     const { host, port } = getConfig();
 
     if (arg === '--daemon') {

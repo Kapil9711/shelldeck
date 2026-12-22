@@ -2,10 +2,12 @@
 
 const GEMINI_URL = 'https://gemini.google.com/';
 
-/** Matches an unmodified, non-repeating macOS Command+G key-down event. */
-function isGeminiShortcut(input) {
-  return input.type === 'keyDown' && input.meta && !input.control && !input.alt &&
-    !input.shift && !input.isAutoRepeat && input.key.toLowerCase() === 'g';
+/** Consumes Command+G so the renderer and native menu cannot handle the same press twice. */
+function handleGeminiShortcut(event, input, toggle) {
+  if (input.type !== 'keyDown' || !input.meta || input.control || input.alt ||
+      input.shift || input.key.toLowerCase() !== 'g') return;
+  event.preventDefault();
+  if (!input.isAutoRepeat) toggle();
 }
 
 /**
@@ -50,4 +52,4 @@ function createGeminiOverlay({ window, createView, focusWorkspace }) {
   return { toggle, resize, close };
 }
 
-module.exports = { GEMINI_URL, createGeminiOverlay, isGeminiShortcut };
+module.exports = { GEMINI_URL, createGeminiOverlay, handleGeminiShortcut };

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { parseLocalPorts } = require('../server/features/system/localPorts');
+const { addLanPortUrls, parseLocalPorts } = require('../server/features/system/localPorts');
 
 test('local ports preserve concrete addresses, wildcard families and process names', () => {
   const input = [
@@ -32,4 +32,38 @@ test('local ports skip connected peers, unbound sockets and invalid records', ()
   ].join('\n');
   assert.deepEqual(parseLocalPorts(input), []);
   assert.deepEqual(parseLocalPorts(''), []);
+});
+
+test('wildcard TCP listeners get matching LAN links and loopback-only or UDP bindings keep their scope', () => {
+  const ports = parseLocalPorts([
+    'p1', 'cserver', 'f3', 'tIPv4', 'PTCP', 'n*:80',
+    'f4', 'tIPv6', 'PTCP', 'n[::]:443', 'f5', 'tIPv4', 'PTCP', 'n127.0.0.1:3000',
+    'f6', 'tIPv4', 'PUDP', 'n*:5353', 'f7', 'tIPv4', 'PTCP', 'n192.168.1.1:8080',
+  ].join('\n'));
+  const external = [
+    { address: '192.168.1.1', internal: false }, { address: 'fd00::10', internal: false },
+    { address: 'fe80::10', internal: false }, { address: '169.254.1.1', internal: false },
+  ];
+  const enriched = addLanPortUrls(ports, {
+    en0: external, en1: [external[0]], lo0: [{ address: '127.0.0.1', internal: true }],
+  });
+  assert.deepEqual(enriched.map((row) => row.lanUrls), [
+    ['http://192.168.1.1:80'], ['http://[fd00::10]:443'], undefined, undefined, undefined,
+  ]);
+  assert.equal(enriched[0].url, 'http://127.0.0.1:80');
+  assert.equal(enriched[2].url, 'http://127.0.0.1:3000');
+  assert.equal(enriched[3].url, null);
+  assert.equal(enriched[4].url, 'http://192.168.1.1:8080');
+});
+
+test('port links support legacy local inventories without guessing SSH or UDP destinations', async () => {
+  const { portBrowserUrls } = await import('../web/src/features/system/portBrowserUrls.mjs');
+  assert.deepEqual(portBrowserUrls({ port: 80 }, true), ['http://127.0.0.1:80']);
+  assert.deepEqual(portBrowserUrls({ port: 80 }, false), []);
+  assert.deepEqual(portBrowserUrls({ port: 80, protocol: 'UDP', url: null }, true), []);
+  assert.deepEqual(portBrowserUrls({ port: 80, url: null }, true), []);
+  assert.deepEqual(portBrowserUrls({ port: 65536 }, true), []);
+  assert.deepEqual(portBrowserUrls({
+    port: 80, lanUrls: ['http://192.168.1.1:80', 'http://192.168.1.1:80'], url: 'http://127.0.0.1:80',
+  }, true), ['http://192.168.1.1:80', 'http://127.0.0.1:80']);
 });

@@ -92,6 +92,11 @@
 .ports li { padding: 8px 0; }
 .ports li + li { border-top: 1px solid var(--border); }
 
+.portLinks {
+  display: grid;
+  gap: 4px;
+}
+
 .endpoint {
   display: flex;
   align-items: center;

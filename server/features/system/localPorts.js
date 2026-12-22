@@ -2,9 +2,19 @@
 
 const { execFile } = require('node:child_process');
 const { isIP } = require('node:net');
+const { networkInterfaces } = require('node:os');
 const { promisify } = require('node:util');
 
 const runFile = promisify(execFile);
+
+/** Returns the host portion of an IPv4, IPv6, or wildcard socket endpoint. */
+function endpointHost(endpoint) {
+  return endpoint.slice(0, endpoint.lastIndexOf(':')).replace(/^\[|\]$/g, '');
+}
+
+function isWildcard(address) {
+  return address === '*' || address === '0.0.0.0' || address === '::';
+}
 
 /** Converts a numeric lsof socket record into a browser destination when TCP supports one. */
 function formatBinding(socket, pid, command) {
@@ -12,12 +22,12 @@ function formatBinding(socket, pid, command) {
   const separator = socket.endpoint.lastIndexOf(':');
   const port = Number(socket.endpoint.slice(separator + 1));
   if (separator < 1 || !Number.isInteger(port) || port < 1 || port > 65535) return null;
-  const address = socket.endpoint.slice(0, separator).replace(/^\[|\]$/g, '');
+  const address = endpointHost(socket.endpoint);
   const family = isIP(address);
   if (!family && address !== '*') return null;
 
   let host = address;
-  if (address === '*' || address === '0.0.0.0' || address === '::') {
+  if (isWildcard(address)) {
     host = family === 6 || socket.family === 'IPv6' ? '::1' : '127.0.0.1';
   }
   const urlHost = isIP(host) === 6 ? `[${host}]` : host;
@@ -65,6 +75,28 @@ function parseLocalPorts(stdout) {
     a.address.localeCompare(b.address) || a.pid - b.pid);
 }
 
+/**
+ * Adds interface URLs for wildcard TCP listeners of the matching address family.
+ * @param {ReturnType<typeof parseLocalPorts>} ports Local bindings.
+ * @param {ReturnType<typeof networkInterfaces>} interfaces Current interface addresses.
+ * @returns {Array<object>} Bindings, with LAN URLs where a matching address is available.
+ */
+function addLanPortUrls(ports, interfaces) {
+  const addresses = Object.values(interfaces).flat().filter((entry) =>
+    entry && !entry.internal && !entry.address.includes('%') &&
+    !/^169\.254\.|^fe[89ab][0-9a-f]:/i.test(entry.address)
+  );
+  return ports.map((binding) => {
+    const host = endpointHost(binding.address);
+    if (!binding.url || !isWildcard(host)) return binding;
+    const family = host === '::' || binding.family === 'IPv6' ? 6 : 4;
+    const urls = addresses.filter(({ address }) => isIP(address) === family).map(({ address }) =>
+      `http://${family === 6 ? `[${address}]` : address}:${binding.port}`
+    );
+    return { ...binding, lanUrls: [...new Set(urls)] };
+  });
+}
+
 /** Lists sockets visible to the current user without probing any network hosts. */
 async function listLocalPorts() {
   try {
@@ -72,11 +104,11 @@ async function listLocalPorts() {
       maxBuffer: 8 * 1024 * 1024,
       timeout: 5000,
     });
-    return parseLocalPorts(stdout);
+    return addLanPortUrls(parseLocalPorts(stdout), networkInterfaces());
   } catch (error) {
     if (error.code === 1 && !error.stdout && !error.stderr) return [];
     throw error;
   }
 }
 
-module.exports = { listLocalPorts, parseLocalPorts };
+module.exports = { addLanPortUrls, listLocalPorts, parseLocalPorts };

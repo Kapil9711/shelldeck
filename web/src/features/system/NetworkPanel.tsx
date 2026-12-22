@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react';
 import { Check, Copy, Laptop, Radio, RotateCw, Search, Wifi } from 'lucide-react';
+import { portBrowserUrls } from './portBrowserUrls.mjs';
 import styles from './NetworkPanel.module.css';
 
 interface Port {
@@ -12,6 +13,7 @@ interface Port {
   protocol?: 'TCP' | 'UDP';
   family?: string;
   url?: string | null;
+  lanUrls?: string[];
 }
 
 interface LanDevice {
@@ -143,16 +145,24 @@ function OpenPorts({ token, sshId, onOpenUrl }: { token: string; sshId?: string 
       {error && <p className={styles.error} role="status">Could not load ports. Try refreshing.</p>}
       {items.length > 0 ? (
         <ul className={styles.ports}>
-          {items.map(({ port, command, pid, address, protocol, family, url }) => (
-            <li key={JSON.stringify([port, pid, address, protocol, family])}>
-              {url ? <PortAddress url={url} onOpenUrl={onOpenUrl} /> : <span className={styles.port}>{address || `:${port}`}</span>}
-              <div className={styles.portDetails}>
-                {protocol && <span title={address}>{protocol}</span>}
-                {family && <span>{family}</span>}
-                {pid > 0 && <><span className={styles.command} title={command}>{command}</span><span>PID {pid}</span></>}
-              </div>
-            </li>
-          ))}
+          {items.map((item) => {
+            const { port, command, pid, address, protocol, family } = item;
+            const urls = portBrowserUrls(item, !sshId);
+            return (
+              <li key={JSON.stringify([port, pid, address, protocol, family])}>
+                {urls.length ? (
+                  <div className={styles.portLinks}>
+                    {urls.map((url) => <PortAddress key={url} url={url} onOpenUrl={onOpenUrl} />)}
+                  </div>
+                ) : <span className={styles.port}>{address || `:${port}`}</span>}
+                <div className={styles.portDetails}>
+                  {protocol && <span title={address}>{protocol}</span>}
+                  {family && <span>{family}</span>}
+                  {pid > 0 && <><span className={styles.command} title={command}>{command}</span><span>PID {pid}</span></>}
+                </div>
+              </li>
+            );
+          })}
         </ul>
       ) : !error && (
         <p className={styles.empty} role="status">{loading ? 'Loading ports…' : 'No listening ports found.'}</p>

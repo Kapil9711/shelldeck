@@ -7,7 +7,7 @@ const { createServer } = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, Menu, session } = require('electron');
 
 const profile = mkdtempSync(path.join(os.tmpdir(), 'shelldeck-desktop-test-'));
 app.setPath('userData', profile);
@@ -47,6 +47,8 @@ async function smoke() {
     const [window] = BrowserWindow.getAllWindows();
     const workspace = window.webContents;
     const initialViews = window.contentView.children.length;
+    const geminiMenu = Menu.getApplicationMenu().getMenuItemById('toggle-gemini');
+    assert.equal(geminiMenu.accelerator, 'Command+G');
 
     window.focus();
     workspace.focus();
@@ -68,6 +70,10 @@ async function smoke() {
     assert.equal(window.contentView.children.at(-1), gemini);
     assert.equal(gemini.webContents.getURL(), page);
     assert.equal(gemini.webContents.isLoadingMainFrame(), false);
+    geminiMenu.click(undefined, window, {});
+    await waitFor(() => !gemini.getVisible());
+    geminiMenu.click(undefined, window, {});
+    await waitFor(() => gemini.getVisible());
     console.log('Desktop Gemini smoke test passed: top-level page loaded and Cmd+G hid and restored the same view.');
   } finally {
     server.close();

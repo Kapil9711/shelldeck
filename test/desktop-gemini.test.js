@@ -2,18 +2,23 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { createGeminiOverlay, isGeminiShortcut } = require('../desktop/geminiView');
+const { createGeminiOverlay, handleGeminiShortcut } = require('../desktop/geminiView');
 
 test('only an unmodified Command+G key-down toggles Gemini', () => {
   const shortcut = { type: 'keyDown', meta: true, key: 'g' };
-  assert.equal(isGeminiShortcut(shortcut), true);
-  assert.equal(isGeminiShortcut({ ...shortcut, key: 'G' }), true);
+  const calls = [];
+  const event = { preventDefault: () => calls.push('prevent') };
+  const toggle = () => calls.push('toggle');
+  handleGeminiShortcut(event, shortcut, toggle);
+  handleGeminiShortcut(event, { ...shortcut, key: 'G' }, toggle);
+  handleGeminiShortcut(event, { ...shortcut, isAutoRepeat: true }, toggle);
   for (const change of [
     { meta: false }, { key: 'f' }, { type: 'keyUp' }, { control: true },
-    { alt: true }, { shift: true }, { isAutoRepeat: true },
+    { alt: true }, { shift: true },
   ]) {
-    assert.equal(isGeminiShortcut({ ...shortcut, ...change }), false);
+    handleGeminiShortcut(event, { ...shortcut, ...change }, toggle);
   }
+  assert.deepEqual(calls, ['prevent', 'toggle', 'prevent', 'toggle', 'prevent']);
 });
 
 test('Gemini is created on demand, fills the window, and hides without closing', () => {

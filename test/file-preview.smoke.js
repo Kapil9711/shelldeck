@@ -19,6 +19,13 @@ const longName = `${'a-long-filename-'.repeat(12)}.md`;
 const first = { name: longName, path: `/project/docs/${longName}`, kind: 'text', ext: '.md', content: '# Preview fixture' };
 const second = { name: 'other.md', path: '/project/examples/other.md', kind: 'text', ext: '.md', content: '# Other fixture' };
 const child = { name: 'child.md', path: '/project/docs/nested/child.md', kind: 'text', ext: '.md', content: '# Child fixture' };
+const extraTabs = Array.from({ length: 10 }, (_, index) => ({
+  name: `package-${index}-workspace-configuration.json`,
+  path: `/project/docs/package-${index}-workspace-configuration.json`,
+  kind: 'text',
+  ext: '.json',
+  content: '{}',
+}));
 
 /** Waits for an asynchronous UI transition with a bounded timeout. */
 async function waitFor(read) {
@@ -67,7 +74,7 @@ async function smoke() {
         tabs: [{
           id: 'tab-1', title: 'Tab 1', termTree: { type: 'leaf', id: 'term-1' },
           fileExplorers: [{ id: 'files-1', initialPath: '/project/docs' }],
-          gitPanes: [], openPreviews: [${JSON.stringify(second)}]
+          gitPanes: [], openPreviews: ${JSON.stringify([second, ...extraTabs])}
         }]
       } }]
     }))`);
@@ -83,15 +90,41 @@ async function smoke() {
     assert.equal(await contents.executeJavaScript(`document.querySelector('dialog aside').contains(${findByName(child.name)})`), true);
 
     for (const [width, height] of [[1100, 750], [330, 420]]) {
+      const stacked = width <= 600;
       window.setContentSize(width, height);
-      await waitFor(() => contents.executeJavaScript(`innerWidth === ${width} && innerHeight === ${height}`));
+      await waitFor(() => contents.executeJavaScript(`innerWidth === ${width} && innerHeight === ${height} &&
+        document.querySelector('[aria-label="Resize file explorer"]').getAttribute('aria-orientation') === '${stacked ? 'horizontal' : 'vertical'}'`));
       const layout = await contents.executeJavaScript(`(() => {
         const dialog = document.querySelector('dialog[open]');
         const { x, y, width, height } = dialog.getBoundingClientRect();
         const close = dialog.querySelector('[aria-label="Close file preview"]').getBoundingClientRect();
-        return { x, y, width, height, closeVisible: close.right <= innerWidth, title: dialog.querySelector('h2').textContent };
+        const header = dialog.querySelector('header');
+        const tabs = header.querySelector('nav[aria-label="Open files"]');
+        return {
+          x, y, width, height, closeVisible: close.right <= innerWidth,
+          title: dialog.querySelector('h2').textContent, scrollable: tabs.scrollWidth > tabs.clientWidth,
+          compact: header.offsetHeight <= 46,
+        };
       })()`);
-      assert.deepEqual(layout, { x: 0, y: 0, width, height, closeVisible: true, title: longName });
+      assert.deepEqual(layout, { x: 0, y: 0, width, height, closeVisible: true, title: longName, scrollable: true, compact: true });
+      const divider = await contents.executeJavaScript(`(() => {
+        const handle = document.querySelector('[aria-label="Resize file explorer"]');
+        const rect = handle.getBoundingClientRect();
+        return { x: Math.floor(rect.x + rect.width / 2), y: Math.floor(rect.y + rect.height / 2),
+          orientation: handle.getAttribute('aria-orientation') };
+      })()`);
+      assert.equal(divider.orientation, stacked ? 'horizontal' : 'vertical');
+      const measure = () => contents.executeJavaScript(`document.querySelector('dialog aside').offset${stacked ? 'Height' : 'Width'}`);
+      const before = await measure();
+      const moved = { x: divider.x + (stacked ? 0 : 40), y: divider.y + (stacked ? 40 : 0) };
+      contents.sendInputEvent({ type: 'mouseDown', button: 'left', x: divider.x, y: divider.y, clickCount: 1 });
+      contents.sendInputEvent({ type: 'mouseMove', ...moved, modifiers: ['leftButtonDown'] });
+      contents.sendInputEvent({ type: 'mouseUp', button: 'left', ...moved, clickCount: 1 });
+      await waitFor(async () => await measure() === before + 40);
+      await contents.executeJavaScript(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+        key: '${stacked ? 'ArrowUp' : 'ArrowLeft'}', bubbles: true
+      }))`);
+      await waitFor(async () => await measure() === before + 24);
     }
 
     const click = (selector) => contents.executeJavaScript(`document.querySelector(${JSON.stringify(selector)}).click()`);

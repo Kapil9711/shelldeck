@@ -21,50 +21,33 @@
 .header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px clamp(12px, 2vw, 24px);
+  gap: 6px;
+  padding: 2px 8px;
   background: var(--bg-panel);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
-.fileIcon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 36px;
-  height: 36px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-elevated);
+.screenReaderTitle {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.identity {
-  flex: 1;
-  min-width: 0;
-}
-
-.filename,
-.directory,
 .selectFile span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.filename {
-  font-size: 15px;
-  font-weight: 650;
-  line-height: 1.35;
-}
-
-.directory {
-  margin-top: 2px;
-  color: var(--text-muted);
-  font: 11px/1.4 ui-monospace, monospace;
-}
-
 .split {
   display: grid;
-  grid-template-columns: clamp(230px, 25vw, 340px) minmax(0, 1fr);
+  grid-template-columns:
+    clamp(var(--preview-explorer-min, 0px), var(--preview-explorer-width, clamp(230px, 25vw, 340px)), var(--preview-explorer-max, 100%))
+    var(--preview-divider-size)
+    minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -78,9 +61,32 @@
 }
 
 .explorer {
-  border-inline-end: 1px solid var(--border);
   background: var(--bg-panel);
 }
+
+.divider {
+  position: relative;
+  background: var(--bg-root);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.divider::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.divider:hover,
+.divider:active,
+.divider:focus-visible {
+  background: var(--accent-blue);
+  outline: none;
+}
+
+.split:has(.divider:active) { user-select: none; }
 
 .explorerHeading {
   display: flex;
@@ -97,11 +103,6 @@
 .explorerBody {
   flex: 1;
   min-height: 0;
-}
-
-.outsideLabel {
-  color: var(--text-muted);
-  font-size: 11px;
 }
 
 .close,
@@ -122,7 +123,7 @@
   color: var(--text-muted);
 }
 
-.close { width: 36px; height: 36px; }
+.close { width: 32px; height: 32px; }
 .closeFile { width: 26px; height: 26px; }
 
 .close:hover,
@@ -139,11 +140,11 @@
 .tabs {
   display: flex;
   gap: 3px;
-  padding: 0 clamp(10px, 2vw, 22px);
+  min-width: 0;
+  flex: 1;
   overflow-x: auto;
-  flex-shrink: 0;
-  background: var(--bg-panel);
-  border-bottom: 1px solid var(--border);
+  overflow-y: hidden;
+  scrollbar-width: thin;
 }
 
 .tab {
@@ -182,7 +183,7 @@
   align-items: center;
   min-width: 0;
   gap: 7px;
-  min-height: 34px;
+  min-height: 30px;
   padding: 4px 8px;
   font-size: 12px;
 }
@@ -196,13 +197,17 @@
 @media (max-width: 600px) {
   .split {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 34%) minmax(0, 1fr);
+    grid-template-rows:
+      clamp(var(--preview-explorer-min, 0px), var(--preview-explorer-height, 34%), var(--preview-explorer-max, 100%))
+      var(--preview-divider-size)
+      minmax(0, 1fr);
   }
 
-  .explorer {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--border);
-  }
+  .divider { cursor: row-resize; }
 
-  .outsideLabel { display: none; }
+  .divider::before {
+    inset: 0 0 auto;
+    width: auto;
+    height: 1px;
+  }
 }

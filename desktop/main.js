@@ -1,7 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, Menu, WebContentsView } = require('electron');
-const { GEMINI_URL, createGeminiOverlay, isGeminiShortcut } = require('./geminiView');
+const { GEMINI_URL, createGeminiOverlay, handleGeminiShortcut } = require('./geminiView');
 
 const workspaceUrl = new URL(process.env.SHELLDECK_DESKTOP_URL);
 if (workspaceUrl.protocol !== 'http:' || workspaceUrl.hostname !== '127.0.0.1') {
@@ -45,11 +45,7 @@ function openWorkspace() {
   });
 
   function registerShortcut(contents) {
-    contents.on('before-input-event', (event, input) => {
-      if (!isGeminiShortcut(input)) return;
-      event.preventDefault();
-      overlay.toggle();
-    });
+    contents.on('before-input-event', (event, input) => handleGeminiShortcut(event, input, overlay.toggle));
   }
 
   registerShortcut(workspace);
@@ -59,7 +55,7 @@ function openWorkspace() {
     { role: 'appMenu' },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      { label: 'Show or Hide Gemini (⌘G)', click: overlay.toggle },
+      { id: 'toggle-gemini', label: 'Show or Hide Gemini', accelerator: 'Command+G', click: overlay.toggle },
       { role: 'reload' },
     ] },
     { role: 'windowMenu' },
