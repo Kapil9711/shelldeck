@@ -19,6 +19,8 @@ interface FilePreviewDialogProps {
   sshId?: string;
   explorerRoot?: string;
   explorerSlot?: RefCallback<HTMLElement>;
+  folders?: string[];
+  onFoldersChange?: (folders: string[]) => void;
   onBrowseFile: (filePath: string, sudo: boolean) => void | Promise<void>;
   onClose: () => void;
   onSelect: (preview: PreviewData) => void;
@@ -30,7 +32,7 @@ interface FilePreviewDialogProps {
 
 /** Displays the active file and its open tabs in a full-viewport modal. */
 export function FilePreviewDialog({
-  preview, openPreviews, token, sshId, explorerRoot, explorerSlot, onBrowseFile,
+  preview, openPreviews, token, sshId, explorerRoot, explorerSlot, folders, onFoldersChange, onBrowseFile,
   onClose, onSelect, onReorder, onCloseFile, onOpenFile, onUpdated,
 }: FilePreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -45,15 +47,26 @@ export function FilePreviewDialog({
 
   const [showSearch, setShowSearch] = useState(false);
   const [showFindFile, setShowFindFile] = useState(false);
-  const [folderOrder, setFolderOrder] = useState<string[]>(() => {
-    const unique = new Set<string>();
-    if (explorerRoot) unique.add(explorerRoot);
+  const [localFolderOrder, setLocalFolderOrder] = useState<string[]>(() => {
+    const roots: string[] = [];
+    const addRoot = (candidate: string) => {
+      if (!candidate) return;
+      if (roots.some((existing) => existing === candidate || isFileInExplorer(candidate, existing))) return;
+      roots.push(candidate);
+    };
+    if (explorerRoot) addRoot(explorerRoot);
     for (const file of files) {
-      const dir = previewDirectory(file.path);
-      if (dir) unique.add(dir);
+      addRoot(previewDirectory(file.path));
     }
-    return Array.from(unique);
+    return roots;
   });
+  const folderOrder = folders ?? localFolderOrder;
+  const setFolderOrder = (updater: (prev: string[]) => string[]) => {
+    const next = updater(folderOrder);
+    if (next === folderOrder) return;
+    if (onFoldersChange) onFoldersChange(next);
+    else setLocalFolderOrder(next);
+  };
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const [draggedFolder, setDraggedFolder] = useState<string | null>(null);
   const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
@@ -74,23 +87,42 @@ export function FilePreviewDialog({
 
   useEffect(() => () => definitionRequest.current?.abort(), [scope, sshId]);
 
-  const activeFolder = previewDirectory(preview.path);
+  const activeFolder =
+    folderOrder.find((root) => isFileInExplorer(preview.path, root)) ?? previewDirectory(preview.path);
 
   useEffect(() => {
     if (!activeFolder) return;
     setCollapsedFolders((prev) => (prev[activeFolder] ? { ...prev, [activeFolder]: false } : prev));
+    setFolderOrder((prev) => {
+      if (!prev.includes(activeFolder) || prev[0] === activeFolder) return prev;
+      return [activeFolder, ...prev.filter((dir) => dir !== activeFolder)];
+    });
   }, [activeFolder]);
 
   useEffect(() => {
-    const nextDirs = new Set<string>();
-    if (explorerRoot) nextDirs.add(explorerRoot);
-    for (const file of files) {
-      const dir = previewDirectory(file.path);
-      if (dir) nextDirs.add(dir);
-    }
     setFolderOrder((prev) => {
-      const additions = Array.from(nextDirs).filter((dir) => !prev.includes(dir));
-      return additions.length ? [...prev, ...additions] : prev;
+      const next = prev.slice();
+      let changed = false;
+      const addRoot = (candidate: string, prepend = false) => {
+        if (!candidate) return;
+        const existingIndex = next.findIndex((existing) => existing === candidate || isFileInExplorer(candidate, existing));
+        if (existingIndex !== -1) {
+          if (prepend && existingIndex !== 0) {
+            const [item] = next.splice(existingIndex, 1);
+            next.unshift(item);
+            changed = true;
+          }
+          return;
+        }
+        if (prepend) next.unshift(candidate);
+        else next.push(candidate);
+        changed = true;
+      };
+      if (explorerRoot) addRoot(explorerRoot, true);
+      for (const file of files) {
+        addRoot(previewDirectory(file.path));
+      }
+      return changed ? next : prev;
     });
   }, [explorerRoot, files]);
 
@@ -359,30 +391,62 @@ export function FilePreviewDialog({
                         background: 'var(--bg-panel)',
                       }}
                     >
-                      <button
-                        type="button"
-                        title={folderPath}
-                        aria-current={isSelectedFolder ? 'true' : undefined}
-                        onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }))}
+                      <div
                         style={{
                           width: '100%',
                           display: 'flex',
                           alignItems: 'center',
-                          gap: 6,
-                          padding: '6px 8px',
                           background: isSelectedFolder ? 'var(--bg-hover)' : 'var(--bg-elevated)',
-                          border: 'none',
-                          color: isSelectedFolder ? 'var(--accent-blue)' : 'var(--text-primary)',
-                          fontSize: 12,
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                          textAlign: 'left',
                         }}
                       >
-                        <GripVertical size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} aria-hidden="true" />
-                        {collapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-                      </button>
+                        <button
+                          type="button"
+                          title={folderPath}
+                          aria-current={isSelectedFolder ? 'true' : undefined}
+                          onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }))}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '6px 8px',
+                            background: 'transparent',
+                            border: 'none',
+                            color: isSelectedFolder ? 'var(--accent-blue)' : 'var(--text-primary)',
+                            fontSize: 12,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                          }}
+                        >
+                          <GripVertical size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} aria-hidden="true" />
+                          {collapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${label} from sidebar`}
+                          title={`Remove ${label}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setFolderOrder((prev) => prev.filter((item) => item !== folderPath));
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            padding: '4px 6px',
+                            background: 'transparent',
+                            border: 'none',
+                            color: 'var(--text-muted)',
+                            cursor: 'pointer',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </div>
                       {!collapsed && (
                         <FileExplorer
                           token={token}

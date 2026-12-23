@@ -2,10 +2,10 @@
 
 const GEMINI_URL = 'https://gemini.google.com/';
 
-/** Consumes Command+Shift+G so the renderer and native menu cannot handle the same press twice. */
+/** Consumes Command+G so the renderer and native menu cannot handle the same press twice. */
 function handleGeminiShortcut(event, input, toggle) {
   if (input.type !== 'keyDown' || !input.meta || input.control || input.alt ||
-      !input.shift || input.key.toLowerCase() !== 'g') return;
+      input.shift || input.key.toLowerCase() !== 'g') return;
   event.preventDefault();
   if (!input.isAutoRepeat) toggle();
 }

@@ -114,6 +114,7 @@ interface TabState extends WorkspaceTab {
   showSystem: boolean;
   preview: PreviewData | null;
   previewExplorer?: { id: string; path: string };
+  previewFolders?: string[];
   openPreviews?: PreviewData[];
   maximizedBlock: string | null;
 }
@@ -253,6 +254,27 @@ export default function HomePage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useEffect(() => {
+    const onTogglePreview = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'j') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (activeTab.preview) {
+        updateActiveTab({ preview: null });
+      } else if (activeBlock && activeBlock.startsWith('term-')) {
+        void handleOpenPreviewForTerminal(activeBlock);
+      } else if (activeTab.openPreviews?.length) {
+        updateActiveTab({ preview: activeTab.openPreviews[activeTab.openPreviews.length - 1] });
+      } else {
+        const firstTermId = activeTab.termTree.type === 'leaf' ? activeTab.termTree.id : 'term-1';
+        void handleOpenPreviewForTerminal(firstTermId);
+      }
+    };
+    window.addEventListener('keydown', onTogglePreview, true);
+    return () => window.removeEventListener('keydown', onTogglePreview, true);
+  });
 
   useEffect(() => {
     const switchTab = (direction: 'next' | 'prev') => {
@@ -579,9 +601,14 @@ export default function HomePage() {
         // Fallback to default
       }
     }
-    const folder = cwd || '~';
-    const name = folder.replace(/\/+$/, '').split('/').pop() || folder;
-    const existing = activeTab.openPreviews?.[0];
+    const normalizedCwd = cwd ? cwd.replace(/\/+$/, '') || '/' : undefined;
+    const folder = normalizedCwd || '~';
+    const name = folder.split('/').pop() || folder;
+    const prevFolders = activeTab.previewFolders ?? [];
+    const nextFolders = normalizedCwd
+      ? [normalizedCwd, ...prevFolders.filter((item) => (item.replace(/\/+$/, '') || '/') !== normalizedCwd)]
+      : prevFolders;
+    const existing = activeTab.preview ?? activeTab.openPreviews?.[0];
     const nextPreview = existing ?? {
       path: `${folder}/__workspace__`,
       name,
@@ -592,8 +619,9 @@ export default function HomePage() {
     };
     updateActiveTab({
       preview: nextPreview,
-      openPreviews: existing ? activeTab.openPreviews : [],
-      previewExplorer: cwd ? { id: `term-preview-${termId}`, path: cwd } : undefined,
+      openPreviews: activeTab.openPreviews ?? [],
+      previewFolders: nextFolders,
+      previewExplorer: cwd ? { id: `term-preview-${termId}`, path: cwd } : activeTab.previewExplorer,
       maximizedBlock: null,
     });
   };
@@ -1878,6 +1906,8 @@ export default function HomePage() {
           sshId={activeTab.sshSession?.id}
           explorerRoot={previewExplorer ? activeTab.previewExplorer?.path : undefined}
           explorerSlot={previewExplorer ? setPreviewExplorerSlot : undefined}
+          folders={activeTab.previewFolders}
+          onFoldersChange={(previewFolders) => updateActiveTab({ previewFolders })}
           onBrowseFile={openFilePreview}
           onClose={() => updateActiveTab({ preview: null })}
           onSelect={(preview) => updateActiveTab({ preview })}

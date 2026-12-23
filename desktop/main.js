@@ -1,7 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, WebContentsView, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, WebContentsView, ipcMain, nativeImage } = require('electron');
 const { GEMINI_URL, createGeminiOverlay, handleGeminiShortcut } = require('./geminiView');
 const { handleTabSwitchShortcut } = require('./tabSwitchShortcut');
 
@@ -25,7 +26,18 @@ function restrictNavigation(contents, origins) {
 
 /** Opens the desktop workspace and registers the shortcut on both renderer surfaces. */
 function openWorkspace() {
-  const window = new BrowserWindow({ width: 1440, height: 900, title: 'ShellDeck', webPreferences: { ...securePreferences, preload: path.join(__dirname, 'workspacePreload.js') } });
+  const iconPath = path.join(__dirname, 'icon.png');
+  const appIcon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : undefined;
+  if (appIcon && !appIcon.isEmpty() && process.platform === 'darwin' && app.dock) {
+    app.dock.setIcon(appIcon);
+  }
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    title: 'ShellDeck',
+    icon: appIcon && !appIcon.isEmpty() ? appIcon : undefined,
+    webPreferences: { ...securePreferences, preload: path.join(__dirname, 'workspacePreload.js') },
+  });
   const workspace = window.webContents;
   restrictNavigation(workspace, new Set([workspaceUrl.origin]));
 
@@ -68,7 +80,7 @@ function openWorkspace() {
     { role: 'appMenu' },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      { id: 'toggle-gemini', label: 'Show or Hide Gemini', accelerator: 'Command+Shift+G', click: overlay.toggle },
+      { id: 'toggle-gemini', label: 'Show or Hide Gemini', accelerator: 'Command+G', click: overlay.toggle },
       { role: 'reload' },
     ] },
     { role: 'windowMenu' },

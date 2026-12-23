@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createGeminiOverlay, handleGeminiShortcut } = require('../desktop/geminiView');
 
-test('only a Command+Shift+G key-down toggles Gemini', () => {
-  const shortcut = { type: 'keyDown', meta: true, shift: true, key: 'g' };
+test('only a Command+G key-down toggles Gemini', () => {
+  const shortcut = { type: 'keyDown', meta: true, shift: false, key: 'g' };
   const calls = [];
   const event = { preventDefault: () => calls.push('prevent') };
   const toggle = () => calls.push('toggle');
@@ -14,7 +14,7 @@ test('only a Command+Shift+G key-down toggles Gemini', () => {
   handleGeminiShortcut(event, { ...shortcut, isAutoRepeat: true }, toggle);
   for (const change of [
     { meta: false }, { key: 'f' }, { type: 'keyUp' }, { control: true },
-    { alt: true }, { shift: false },
+    { alt: true }, { shift: true },
   ]) {
     handleGeminiShortcut(event, { ...shortcut, ...change }, toggle);
   }
