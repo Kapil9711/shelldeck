@@ -72,6 +72,7 @@ interface FilePreviewProps {
   location?: FileLocation;
   onDefinition?: (word: string, relativePath?: string) => void;
   onOpenFile?: (path: string) => void;
+  onDirtyChange?: (dirty: boolean, save: () => Promise<boolean>) => void;
 }
 
 function resolveRelativePath(baseFilePath: string, specifier: string): string {
@@ -154,7 +155,7 @@ function renderMarkdownHtml(md: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, onOpenFile, location }: FilePreviewProps) {
+export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, onOpenFile, onDirtyChange, location }: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
   const [draftFile, setDraftFile] = useState(() => ({
     path: preview?.path, source: preview?.content, value: preview?.content ?? '',
@@ -213,8 +214,8 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
     return () => window.removeEventListener('keydown', onKeyDown, true);
   });
 
-  const handleSave = async () => {
-    if (!preview || !token) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!preview || !token) return false;
     setSaving(true);
     try {
       const res = await fetch(`/api/files/write?token=${encodeURIComponent(token)}`, {
@@ -225,12 +226,22 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
       if (res.ok) {
         const updated = await res.json();
         onUpdated?.(updated);
+        return true;
       }
+      return false;
     } finally {
       setSaving(false);
       setConfirmSave(false);
     }
   };
+
+  const isDirty = preview?.kind === 'text' && draft !== (preview?.content ?? '');
+  const saveRef = useRef(handleSave);
+  saveRef.current = handleSave;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty, () => saveRef.current());
+  }, [isDirty, preview?.path, onDirtyChange]);
 
   const markdownHtml = useMemo(() => {
     if (!isMarkdown || !preview?.content) return '';

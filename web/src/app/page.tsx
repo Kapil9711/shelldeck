@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BookOpen, Columns2, Cpu, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
+import { Activity, BookOpen, Columns2, Cpu, FileCode2, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
 import { GeminiShortcut } from '@/shared/GeminiShortcut';
@@ -255,24 +255,34 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
+    const switchTab = (direction: 'next' | 'prev') => {
+      if (tabs.length <= 1) return;
+      const idx = tabs.findIndex((t) => t.id === activeTabId);
+      const offset = direction === 'next' ? 1 : -1;
+      const target = tabs[(idx + offset + tabs.length) % tabs.length];
+      if (target) setActiveTabId(target.id);
+    };
     const onTabSwitch = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.metaKey || e.altKey || tabs.length <= 1) return;
       if (e.key === 'Tab' && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        const idx = tabs.findIndex((t) => t.id === activeTabId);
-        const next = tabs[(idx + 1) % tabs.length];
-        if (next) setActiveTabId(next.id);
+        switchTab('next');
       } else if (e.key.toLowerCase() === 'q' && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        const idx = tabs.findIndex((t) => t.id === activeTabId);
-        const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-        if (prev) setActiveTabId(prev.id);
+        switchTab('prev');
       }
     };
     window.addEventListener('keydown', onTabSwitch, true);
-    return () => window.removeEventListener('keydown', onTabSwitch, true);
+    const desktop = (window as unknown as {
+      shellDeckDesktop?: { onSwitchTab?: (cb: (direction: 'next' | 'prev') => void) => () => void };
+    }).shellDeckDesktop;
+    const unsubscribe = desktop?.onSwitchTab?.(switchTab);
+    return () => {
+      window.removeEventListener('keydown', onTabSwitch, true);
+      unsubscribe?.();
+    };
   }, [tabs, activeTabId]);
 
   useEffect(() => {
@@ -552,6 +562,40 @@ export default function HomePage() {
       maximizedBlock: null,
     });
     setActiveBlock('git');
+  };
+
+  const handleOpenPreviewForTerminal = async (termId: string) => {
+    let cwd: string | undefined;
+    if (token && !activeTab.sshSession) {
+      try {
+        const res = await fetch(
+          `/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(termId)}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          cwd = data.cwd;
+        }
+      } catch {
+        // Fallback to default
+      }
+    }
+    const folder = cwd || '~';
+    const name = folder.replace(/\/+$/, '').split('/').pop() || folder;
+    const existing = activeTab.openPreviews?.[0];
+    const nextPreview = existing ?? {
+      path: `${folder}/__workspace__`,
+      name,
+      kind: 'text' as const,
+      ext: '.txt',
+      content: `Opened folder: ${folder}\n\nSelect a file from the sidebar or press Cmd+P / Ctrl+P to find a file.`,
+      size: 0,
+    };
+    updateActiveTab({
+      preview: nextPreview,
+      openPreviews: existing ? activeTab.openPreviews : [],
+      previewExplorer: cwd ? { id: `term-preview-${termId}`, path: cwd } : undefined,
+      maximizedBlock: null,
+    });
   };
 
   const handleOpenFilesForTerminal = async (termId: string) => {
@@ -883,6 +927,20 @@ export default function HomePage() {
                             }}
                           >
                             <FileDown size={13} />
+                          </button>
+                          <button
+                            onClick={() => handleOpenPreviewForTerminal(termId)}
+                            title="Open File Preview Editor in this terminal's folder"
+                            style={{
+                              background: 'transparent',
+                              border: 'none',
+                              color: 'var(--text-muted)',
+                              cursor: 'pointer',
+                              padding: 3,
+                              display: 'flex',
+                            }}
+                          >
+                            <FileCode2 size={13} />
                           </button>
                           <button
                             onClick={() => handleOpenFilesForTerminal(termId)}
@@ -1823,6 +1881,7 @@ export default function HomePage() {
           onBrowseFile={openFilePreview}
           onClose={() => updateActiveTab({ preview: null })}
           onSelect={(preview) => updateActiveTab({ preview })}
+          onReorder={(openPreviews) => updateActiveTab({ openPreviews })}
           onCloseFile={(openPreviews, preview) => updateActiveTab({ openPreviews, preview })}
           onOpenFile={openFilePreview}
           onUpdated={(next) =>

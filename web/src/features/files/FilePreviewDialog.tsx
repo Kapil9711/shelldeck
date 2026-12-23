@@ -1,13 +1,15 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefCallback } from 'react';
-import { FolderTree, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, FolderTree, GripVertical, Search, X } from 'lucide-react';
 import { FilePreview, type FileLocation, type PreviewData } from './FilePreview';
 import { ContentSearch, findContent, type ContentMatch } from './ContentSearch';
 import { FileExplorer } from './FileExplorer';
+import { FindFileDialog } from './FileExplorerActions';
 import { PreviewSplit } from './PreviewSplit';
 import { getFileIcon } from './fileIcons';
 import { isFileInExplorer, previewDirectory } from './previewPaths.mjs';
+import { reorderOpenFiles } from './reorderTabs.mjs';
 import styles from './FilePreviewDialog.module.css';
 
 interface FilePreviewDialogProps {
@@ -20,6 +22,7 @@ interface FilePreviewDialogProps {
   onBrowseFile: (filePath: string, sudo: boolean) => void | Promise<void>;
   onClose: () => void;
   onSelect: (preview: PreviewData) => void;
+  onReorder?: (files: PreviewData[]) => void;
   onCloseFile: (files: PreviewData[], active: PreviewData | null) => void;
   onOpenFile: (path: string) => Promise<void>;
   onUpdated: (preview: PreviewData) => void;
@@ -28,7 +31,7 @@ interface FilePreviewDialogProps {
 /** Displays the active file and its open tabs in a full-viewport modal. */
 export function FilePreviewDialog({
   preview, openPreviews, token, sshId, explorerRoot, explorerSlot, onBrowseFile,
-  onClose, onSelect, onCloseFile, onOpenFile, onUpdated,
+  onClose, onSelect, onReorder, onCloseFile, onOpenFile, onUpdated,
 }: FilePreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeFileRef = useRef<HTMLDivElement>(null);
@@ -41,6 +44,28 @@ export function FilePreviewDialog({
   const scope = explorerRoot ?? fallbackFolder;
 
   const [showSearch, setShowSearch] = useState(false);
+  const [showFindFile, setShowFindFile] = useState(false);
+  const [folderOrder, setFolderOrder] = useState<string[]>(() => {
+    const unique = new Set<string>();
+    if (explorerRoot) unique.add(explorerRoot);
+    for (const file of files) {
+      const dir = previewDirectory(file.path);
+      if (dir) unique.add(dir);
+    }
+    return Array.from(unique);
+  });
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const [draggedFolder, setDraggedFolder] = useState<string | null>(null);
+  const [dragOverFolder, setDragOverFolder] = useState<string | null>(null);
+  const [searchSeed, setSearchSeed] = useState<{ query: string; trigger: number }>({ query: '', trigger: 0 });
+  const [draggedPath, setDraggedPath] = useState<string | null>(null);
+  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+  const [pendingSwitch, setPendingSwitch] = useState<
+    { type: 'select'; file: PreviewData } | { type: 'open'; path: string; match?: FileLocation } | null
+  >(null);
+  const [savingBeforeSwitch, setSavingBeforeSwitch] = useState(false);
+  const dirtyRef = useRef(false);
+  const saveActiveRef = useRef<(() => Promise<boolean>) | null>(null);
   const [definitions, setDefinitions] = useState<{ word: string; matches: ContentMatch[]; limited: boolean }>();
   const [location, setLocation] = useState<FileLocation>();
   const [navigationStatus, setNavigationStatus] = useState('');
@@ -49,26 +74,54 @@ export function FilePreviewDialog({
 
   useEffect(() => () => definitionRequest.current?.abort(), [scope, sshId]);
 
+  const activeFolder = previewDirectory(preview.path);
+
+  useEffect(() => {
+    if (!activeFolder) return;
+    setCollapsedFolders((prev) => (prev[activeFolder] ? { ...prev, [activeFolder]: false } : prev));
+  }, [activeFolder]);
+
+  useEffect(() => {
+    const nextDirs = new Set<string>();
+    if (explorerRoot) nextDirs.add(explorerRoot);
+    for (const file of files) {
+      const dir = previewDirectory(file.path);
+      if (dir) nextDirs.add(dir);
+    }
+    setFolderOrder((prev) => {
+      const additions = Array.from(nextDirs).filter((dir) => !prev.includes(dir));
+      return additions.length ? [...prev, ...additions] : prev;
+    });
+  }, [explorerRoot, files]);
+
   useEffect(() => {
     function onSearchShortcut(event: KeyboardEvent) {
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.code !== 'KeyF') return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat) openSearch();
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.shiftKey && event.code === 'KeyF') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) openSearch();
+      } else if (!event.shiftKey && event.code === 'KeyP') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) setShowFindFile(true);
+      }
     }
     window.addEventListener('keydown', onSearchShortcut, true);
     return () => window.removeEventListener('keydown', onSearchShortcut, true);
   }, []);
 
   function openSearch() {
+    const selectedText = window.getSelection()?.toString().trim() ?? '';
     definitionRequest.current?.abort();
     setNavigationStatus('');
     setDefinitions(undefined);
+    setSearchSeed((prev) => ({ query: selectedText, trigger: prev.trigger + 1 }));
     setShowSearch(true);
     dialogRef.current?.querySelector<HTMLInputElement>('[aria-label="Search file contents"]')?.focus();
   }
 
-  async function goTo(path: string, match?: FileLocation) {
+  async function performGoTo(path: string, match?: FileLocation) {
     setNavigationStatus('');
     try {
       const file = files.find((item) => item.path === path);
@@ -77,6 +130,35 @@ export function FilePreviewDialog({
       setLocation(match ? { ...match } : undefined);
     } catch (error) {
       setNavigationStatus((error as Error).message);
+    }
+  }
+
+  async function goTo(path: string, match?: FileLocation) {
+    if (path !== preview.path && dirtyRef.current) {
+      setPendingSwitch({ type: 'open', path, match });
+      return;
+    }
+    await performGoTo(path, match);
+  }
+
+  function requestSelect(file: PreviewData) {
+    if (file.path !== preview.path && dirtyRef.current) {
+      setPendingSwitch({ type: 'select', file });
+      return;
+    }
+    setLocation(undefined);
+    onSelect(file);
+  }
+
+  async function executePendingSwitch() {
+    if (!pendingSwitch) return;
+    const action = pendingSwitch;
+    setPendingSwitch(null);
+    if (action.type === 'select') {
+      setLocation(undefined);
+      onSelect(action.file);
+    } else {
+      await performGoTo(action.path, action.match);
     }
   }
 
@@ -143,13 +225,49 @@ export function FilePreviewDialog({
             const selected = file.path === preview.path;
             const outside = !isFileInExplorer(file.path, scope);
             return (
-              <div key={file.path} className={styles.tab} data-active={selected} data-outside={outside} ref={selected ? activeFileRef : undefined}>
+              <div
+                key={file.path}
+                className={styles.tab}
+                data-active={selected}
+                data-outside={outside}
+                data-dragging={draggedPath === file.path}
+                data-drag-over={dragOverPath === file.path && draggedPath !== file.path}
+                draggable={files.length > 1}
+                onDragStart={(event) => {
+                  setDraggedPath(file.path);
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', file.path);
+                }}
+                onDragOver={(event) => {
+                  if (!draggedPath || draggedPath === file.path) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'move';
+                  setDragOverPath(file.path);
+                }}
+                onDragLeave={() => {
+                  if (dragOverPath === file.path) setDragOverPath(null);
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const source = draggedPath || event.dataTransfer.getData('text/plain');
+                  setDraggedPath(null);
+                  setDragOverPath(null);
+                  if (!source || source === file.path) return;
+                  const next = reorderOpenFiles(files, source, file.path) as PreviewData[];
+                  if (next !== files) onReorder?.(next);
+                }}
+                onDragEnd={() => {
+                  setDraggedPath(null);
+                  setDragOverPath(null);
+                }}
+                ref={selected ? activeFileRef : undefined}
+              >
                 <button
                   type="button"
                   className={styles.selectFile}
                   aria-current={selected ? 'true' : undefined}
                   title={outside ? `${file.path} (outside current folder)` : file.path}
-                  onClick={() => { setLocation(undefined); onSelect(file); }}
+                  onClick={() => requestSelect(file)}
                 >
                   {getFileIcon(file.name, false)}
                   <span>{file.name}</span>
@@ -184,18 +302,101 @@ export function FilePreviewDialog({
       <PreviewSplit explorer={(
         <>
           {showSearch && <ContentSearch key={scope} scope={searchScope} definitions={definitions}
+            initialQuery={searchSeed.query} searchTrigger={searchSeed.trigger}
             onOpen={(match) => { void goTo(match.path, match); }} />}
           <div hidden={showSearch} className={styles.explorerHeading}><FolderTree size={15} aria-hidden="true" /> Files</div>
           <div ref={explorerSlot} className={styles.explorerBody} hidden={showSearch}>
             {!explorerSlot && (
-              <FileExplorer
-                token={token}
-                sshId={sshId ?? null}
-                initialPath={initialFolder || undefined}
-                mode="tree"
-                onPathChange={setFallbackFolder}
-                onSelectFile={(path, sudo) => onBrowseFile(path, sudo)}
-              />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '6px 0', overflowY: 'auto', height: '100%' }}>
+                {(folderOrder.length ? folderOrder : [initialFolder].filter(Boolean)).map((folderPath) => {
+                  const collapsed = Boolean(collapsedFolders[folderPath]);
+                  const isSelectedFolder = folderPath === activeFolder;
+                  const label = folderPath.replace(/\/+$/, '').split('/').pop() || folderPath || '/';
+                  return (
+                    <section
+                      key={folderPath}
+                      data-active-folder={isSelectedFolder ? 'true' : undefined}
+                      draggable={folderOrder.length > 1}
+                      onDragStart={(event) => {
+                        setDraggedFolder(folderPath);
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', folderPath);
+                      }}
+                      onDragOver={(event) => {
+                        if (!draggedFolder || draggedFolder === folderPath) return;
+                        event.preventDefault();
+                        event.dataTransfer.dropEffect = 'move';
+                        setDragOverFolder(folderPath);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverFolder === folderPath) setDragOverFolder(null);
+                      }}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const source = draggedFolder || event.dataTransfer.getData('text/plain');
+                        setDraggedFolder(null);
+                        setDragOverFolder(null);
+                        if (!source || source === folderPath) return;
+                        setFolderOrder((prev) => {
+                          const from = prev.indexOf(source);
+                          const to = prev.indexOf(folderPath);
+                          if (from === -1 || to === -1) return prev;
+                          const next = prev.slice();
+                          const [moved] = next.splice(from, 1);
+                          next.splice(to, 0, moved);
+                          return next;
+                        });
+                      }}
+                      onDragEnd={() => {
+                        setDraggedFolder(null);
+                        setDragOverFolder(null);
+                      }}
+                      style={{
+                        borderTop: dragOverFolder === folderPath && draggedFolder !== folderPath ? '2px solid var(--accent-blue)' : '1px solid var(--border)',
+                        borderBottom: '1px solid var(--border)',
+                        borderLeft: isSelectedFolder ? '2px solid var(--accent-blue)' : '2px solid transparent',
+                        opacity: draggedFolder === folderPath ? 0.5 : 1,
+                        background: 'var(--bg-panel)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        title={folderPath}
+                        aria-current={isSelectedFolder ? 'true' : undefined}
+                        onClick={() => setCollapsedFolders((prev) => ({ ...prev, [folderPath]: !prev[folderPath] }))}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '6px 8px',
+                          background: isSelectedFolder ? 'var(--bg-hover)' : 'var(--bg-elevated)',
+                          border: 'none',
+                          color: isSelectedFolder ? 'var(--accent-blue)' : 'var(--text-primary)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <GripVertical size={12} style={{ color: 'var(--text-muted)', flexShrink: 0 }} aria-hidden="true" />
+                        {collapsed ? <ChevronRight size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+                      </button>
+                      {!collapsed && (
+                        <FileExplorer
+                          token={token}
+                          sshId={sshId ?? null}
+                          initialPath={folderPath || undefined}
+                          mode="tree"
+                          onPathChange={setFallbackFolder}
+                          onSelectFile={(path, sudo) => onBrowseFile(path, sudo)}
+                        />
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
             )}
           </div>
         </>
@@ -203,9 +404,121 @@ export function FilePreviewDialog({
         <div className={styles.content}>
           {navigationStatus && <div role="status" className={styles.navigationStatus}>{navigationStatus}</div>}
           <FilePreview preview={preview} token={token} sshId={sshId} location={location}
+            onDirtyChange={(dirty, save) => {
+              dirtyRef.current = dirty;
+              saveActiveRef.current = save;
+            }}
             onDefinition={goToDefinition} onUpdated={onUpdated} />
         </div>
       </PreviewSplit>
+      {showFindFile && (
+        <FindFileDialog
+          token={token}
+          sshId={sshId ?? null}
+          root={scope}
+          showHidden={false}
+          onOpen={(path) => {
+            setShowFindFile(false);
+            void goTo(path);
+          }}
+          onClose={() => setShowFindFile(false)}
+        />
+      )}
+      {pendingSwitch && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Unsaved changes"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            background: 'rgba(0, 0, 0, 0.55)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              padding: 18,
+              maxWidth: 380,
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+            }}
+          >
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--text-primary)' }}>
+              Unsaved changes
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              Save changes to <strong>{preview.name}</strong> before switching files?
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button
+                type="button"
+                disabled={savingBeforeSwitch}
+                onClick={() => setPendingSwitch(null)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 5,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingBeforeSwitch}
+                onClick={() => void executePendingSwitch()}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 5,
+                  border: '1px solid var(--border)',
+                  background: 'var(--bg-root)',
+                  color: 'var(--text-secondary)',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                Don&apos;t Save
+              </button>
+              <button
+                type="button"
+                disabled={savingBeforeSwitch}
+                onClick={async () => {
+                  setSavingBeforeSwitch(true);
+                  const saved = (await saveActiveRef.current?.()) ?? false;
+                  setSavingBeforeSwitch(false);
+                  if (saved) void executePendingSwitch();
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 5,
+                  border: 'none',
+                  background: 'var(--accent-blue)',
+                  color: '#0b0f14',
+                  fontWeight: 600,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                {savingBeforeSwitch ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </dialog>
   );
 }

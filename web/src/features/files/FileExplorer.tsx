@@ -339,8 +339,11 @@ export function FileExplorer({
             <ArrowUp size={12} />
           </button>
         )}
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {currentPath || '~'}
+        <span
+          title={currentPath || '~'}
+          style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        >
+          {currentPath ? currentPath.replace(/\/+$/, '').split('/').pop() || '/' : '~'}
         </span>
         <select
           aria-label="Sort files"

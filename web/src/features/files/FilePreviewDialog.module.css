@@ -160,6 +160,14 @@
 
 .tab:hover { background: var(--bg-elevated); }
 
+.tab[data-dragging='true'] {
+  opacity: 0.45;
+}
+
+.tab[data-drag-over='true'] {
+  box-shadow: inset 2px 0 0 var(--accent-blue);
+}
+
 .tab[data-active='true'] {
   border-top-color: var(--accent-blue);
   color: var(--text-primary);

@@ -3,6 +3,7 @@
 const path = require('node:path');
 const { app, BrowserWindow, Menu, WebContentsView, ipcMain } = require('electron');
 const { GEMINI_URL, createGeminiOverlay, handleGeminiShortcut } = require('./geminiView');
+const { handleTabSwitchShortcut } = require('./tabSwitchShortcut');
 
 const workspaceUrl = new URL(process.env.SHELLDECK_DESKTOP_URL);
 if (workspaceUrl.protocol !== 'http:' || workspaceUrl.hostname !== '127.0.0.1') {
@@ -50,6 +51,9 @@ function openWorkspace() {
   }
 
   registerShortcut(workspace);
+  workspace.on('before-input-event', (event, input) => {
+    handleTabSwitchShortcut(event, input, (direction) => workspace.send('workspace:switch-tab', direction));
+  });
   window.on('resize', overlay.resize);
   function openGemini(event) {
     if (event.sender === workspace && event.senderFrame === workspace.mainFrame &&

@@ -42,6 +42,35 @@ export function BrowserPanel({ url = '', onUrlChange }: BrowserPanelProps) {
     onUrlChange?.(normalized);
   };
 
+  const handleFrameLoad = (e: React.SyntheticEvent<HTMLIFrameElement>) => {
+    try {
+      const frameWindow = e.currentTarget.contentWindow;
+      if (!frameWindow) return;
+      // WHY: Forward Ctrl+Tab / Ctrl+Q from same-origin iframes to the parent window.
+      // Cross-origin iframes throw a SecurityError here due to the browser Same-Origin Policy.
+      frameWindow.addEventListener(
+        'keydown',
+        (event: KeyboardEvent) => {
+          if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+          if (event.key !== 'Tab' && event.key.toLowerCase() !== 'q') return;
+          event.preventDefault();
+          event.stopPropagation();
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', {
+              key: event.key,
+              ctrlKey: true,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        },
+        true,
+      );
+    } catch {
+      // Cross-origin iframe; browser blocks access to contentWindow.
+    }
+  };
+
   return (
     <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-root)' }}>
       <form
@@ -106,6 +135,7 @@ export function BrowserPanel({ url = '', onUrlChange }: BrowserPanelProps) {
           key={reloadKey}
           src={activeUrl}
           title="Web Browser"
+          onLoad={handleFrameLoad}
           style={{ flex: 1, width: '100%', height: '100%', border: 'none', background: '#ffffff' }}
         />
       ) : (

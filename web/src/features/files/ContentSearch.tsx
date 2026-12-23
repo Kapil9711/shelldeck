@@ -26,27 +26,62 @@ export async function findContent(
   return data;
 }
 
+const LAST_SEARCH_KEY = 'shelldeck:lastContentSearch';
+
+function readLastSearch(): string {
+  try {
+    return window.localStorage.getItem(LAST_SEARCH_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveLastSearch(value: string) {
+  try {
+    window.localStorage.setItem(LAST_SEARCH_KEY, value);
+  } catch {}
+}
+
 /** Displays workspace search results and opens the selected line. */
 export function ContentSearch({
-  scope, definitions, onOpen,
+  scope, definitions, initialQuery, searchTrigger, onOpen,
 }: {
   scope: SearchScope;
   definitions?: { word: string; matches: ContentMatch[]; limited: boolean };
+  initialQuery?: string;
+  searchTrigger?: number;
   onOpen: (match: ContentMatch) => void;
 }) {
   const { root, token, sshId } = scope;
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(() => initialQuery?.trim() || readLastSearch());
   const [result, setResult] = useState<{ matches: ContentMatch[]; limited: boolean }>();
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const needle = query.trim();
 
   useEffect(() => {
-    if (!definitions) input.current?.focus();
+    if (searchTrigger === undefined || definitions) return;
+    const next = initialQuery?.trim();
+    if (next) {
+      setResult(undefined);
+      setError('');
+      setQuery(next);
+      saveLastSearch(next);
+    }
+    input.current?.focus();
+    input.current?.select();
+  }, [initialQuery, searchTrigger, definitions]);
+
+  useEffect(() => {
+    if (!definitions) {
+      input.current?.focus();
+      input.current?.select();
+    }
   }, [definitions]);
 
   useEffect(() => {
     if (!needle || definitions) return;
+    saveLastSearch(needle);
     const request = new AbortController();
     const timer = window.setTimeout(async () => {
       try {

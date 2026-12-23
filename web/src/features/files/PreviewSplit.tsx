@@ -7,6 +7,28 @@ import {
 import { PREVIEW_DIVIDER_SIZE, previewSplitLimits } from './previewSplitSize.mjs';
 import styles from './FilePreviewDialog.module.css';
 
+const SPLIT_SIZE_KEY = 'shelldeck:previewSplitSize';
+
+function readSplitSizes(): { width?: number; height?: number } {
+  try {
+    const raw = window.localStorage.getItem(SPLIT_SIZE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return {
+      width: typeof parsed.width === 'number' && Number.isFinite(parsed.width) ? parsed.width : undefined,
+      height: typeof parsed.height === 'number' && Number.isFinite(parsed.height) ? parsed.height : undefined,
+    };
+  } catch {
+    return {};
+  }
+}
+
+function saveSplitSizes(next: { width?: number; height?: number }) {
+  try {
+    window.localStorage.setItem(SPLIT_SIZE_KEY, JSON.stringify(next));
+  } catch {}
+}
+
 /** Gives the preview explorer an independently resizable width or stacked height. */
 export function PreviewSplit({ explorer, children }: { explorer: ReactNode; children: ReactNode }) {
   const splitRef = useRef<HTMLDivElement>(null);
@@ -14,7 +36,7 @@ export function PreviewSplit({ explorer, children }: { explorer: ReactNode; chil
   const drag = useRef<{ pointerId: number; start: number; size: number } | null>(null);
   const explorerId = useId();
   const [stacked, setStacked] = useState(false);
-  const [sizes, setSizes] = useState<{ width?: number; height?: number }>({});
+  const [sizes, setSizes] = useState<{ width?: number; height?: number }>(() => readSplitSizes());
   const [measurement, setMeasurement] = useState({ width: 0, height: 0, explorerWidth: 0, explorerHeight: 0 });
 
   useLayoutEffect(() => {
@@ -46,7 +68,11 @@ export function PreviewSplit({ explorer, children }: { explorer: ReactNode; chil
   const limits = previewSplitLimits(stacked ? measurement.height : measurement.width, stacked);
   const resize = (next: number) => {
     const value = Math.max(limits.min, Math.min(limits.max, next));
-    setSizes((previous) => ({ ...previous, [stacked ? 'height' : 'width']: value }));
+    setSizes((previous) => {
+      const updated = { ...previous, [stacked ? 'height' : 'width']: value };
+      saveSplitSizes(updated);
+      return updated;
+    });
   };
   const coordinate = (event: PointerEvent) => stacked ? event.clientY : event.clientX;
 
