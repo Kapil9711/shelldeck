@@ -3,6 +3,7 @@
 const fs = require('fs/promises');
 const path = require('path');
 const os = require('os');
+const { execFile } = require('child_process');
 
 const MAX_PREVIEW_BYTES = 5 * 1024 * 1024; // 5 MB
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
@@ -201,4 +202,142 @@ async function ensureAiDoc(cwd, filename) {
   return readLocalPreview(target);
 }
 
-module.exports = { listLocalDir, renameLocalEntry, renameDestination, searchFiles, readLocalPreview, writeLocalFile, ensureAiDoc, MAX_PREVIEW_BYTES };
+async function resolveCopyDestination(targetDir, name, isDirectory) {
+  const baseDest = path.join(targetDir, name);
+  const exists = await fs.lstat(baseDest).then(() => true, (err) => {
+    if (err.code === 'ENOENT') return false;
+    throw err;
+  });
+  if (!exists) return baseDest;
+  const ext = isDirectory ? '' : path.extname(name);
+  const stem = isDirectory ? name : name.slice(0, name.length - ext.length);
+  for (let i = 1; i < 1000; i++) {
+    const suffix = i === 1 ? ' copy' : ` copy ${i}`;
+    const candidate = path.join(targetDir, `${stem}${suffix}${ext}`);
+    const taken = await fs.lstat(candidate).then(() => true, (err) => {
+      if (err.code === 'ENOENT') return false;
+      throw err;
+    });
+    if (!taken) return candidate;
+  }
+  throw new Error('Could not find an available name for the copy.');
+}
+
+/** Copies a local file or directory into targetDir, auto-renaming on collision. */
+async function copyLocalEntry(sourcePath, targetDir) {
+  if (!sourcePath || !targetDir || !path.isAbsolute(sourcePath) || !path.isAbsolute(targetDir)) {
+    throw new Error('Valid source and target paths are required.');
+  }
+  const sourceStat = await fs.lstat(sourcePath);
+  const resolvedTargetDir = path.resolve(targetDir);
+  if (sourceStat.isDirectory() && (resolvedTargetDir === path.resolve(sourcePath) ||
+      resolvedTargetDir.startsWith(path.resolve(sourcePath) + path.sep))) {
+    throw new Error('Cannot copy a folder into itself.');
+  }
+  const destination = await resolveCopyDestination(resolvedTargetDir, path.basename(sourcePath), sourceStat.isDirectory());
+  await fs.cp(sourcePath, destination, { recursive: true, errorOnExist: false });
+  return { path: destination };
+}
+
+/** Moves a local file or directory into targetDir, rejecting conflicts and self-nesting. */
+async function moveLocalEntry(sourcePath, targetDir) {
+  if (!sourcePath || !targetDir || !path.isAbsolute(sourcePath) || !path.isAbsolute(targetDir)) {
+    throw new Error('Valid source and target paths are required.');
+  }
+  const resolvedSource = path.resolve(sourcePath);
+  const resolvedTargetDir = path.resolve(targetDir);
+  if (path.dirname(resolvedSource) === resolvedTargetDir) {
+    return { path: resolvedSource };
+  }
+  const sourceStat = await fs.lstat(resolvedSource);
+  if (sourceStat.isDirectory() && (resolvedTargetDir === resolvedSource ||
+      resolvedTargetDir.startsWith(resolvedSource + path.sep))) {
+    throw new Error('Cannot move a folder into itself.');
+  }
+  const destination = path.join(resolvedTargetDir, path.basename(resolvedSource));
+  const targetExists = await fs.lstat(destination).then(() => true, (err) => {
+    if (err.code === 'ENOENT') return false;
+    throw err;
+  });
+  if (targetExists) {
+    throw new Error('An item with that name already exists in the destination folder.');
+  }
+  try {
+    await fs.rename(resolvedSource, destination);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.cp(resolvedSource, destination, { recursive: true });
+    await fs.rm(resolvedSource, { recursive: true, force: true });
+  }
+  return { path: destination };
+}
+
+/** Reads POSIX file paths copied from macOS Finder via the system clipboard. */
+function readSystemClipboardFiles() {
+  if (process.platform !== 'darwin') {
+    return Promise.resolve({ paths: [] });
+  }
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', 'POSIX path of (the clipboard as «class furl»)'], { timeout: 2000 }, async (err, stdout) => {
+      if (err || !stdout) return resolve({ paths: [] });
+      const candidates = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      const valid = [];
+      for (const candidate of candidates) {
+        const exists = await fs.lstat(candidate).then(() => true, () => false);
+        if (exists) valid.push(candidate);
+      }
+      resolve({ paths: valid });
+    });
+  });
+}
+
+/** Moves a local file or directory to the system Trash / Bin. */
+async function trashLocalEntry(targetPath) {
+  if (!targetPath || !path.isAbsolute(targetPath) || targetPath === path.parse(targetPath).root) {
+    throw new Error('Select a valid file or folder to move to Bin.');
+  }
+  const resolved = path.resolve(targetPath);
+  await fs.lstat(resolved);
+  if (process.platform === 'darwin') {
+    await new Promise((resolve, reject) => {
+      execFile(
+        'osascript',
+        [
+          '-e', 'on run argv',
+          '-e', 'tell application "Finder" to delete (POSIX file (item 1 of argv) as alias)',
+          '-e', 'end run',
+          resolved,
+        ],
+        { timeout: 10000 },
+        (err) => (err ? reject(new Error('Could not move item to Bin.')) : resolve()),
+      );
+    });
+    return { path: resolved };
+  }
+  const trashDir = path.join(os.homedir(), '.Trash');
+  await fs.mkdir(trashDir, { recursive: true });
+  const destination = await resolveCopyDestination(trashDir, path.basename(resolved), (await fs.lstat(resolved)).isDirectory());
+  try {
+    await fs.rename(resolved, destination);
+  } catch (err) {
+    if (err.code !== 'EXDEV') throw err;
+    await fs.cp(resolved, destination, { recursive: true });
+    await fs.rm(resolved, { recursive: true, force: true });
+  }
+  return { path: destination };
+}
+
+module.exports = {
+  listLocalDir,
+  renameLocalEntry,
+  renameDestination,
+  copyLocalEntry,
+  moveLocalEntry,
+  trashLocalEntry,
+  readSystemClipboardFiles,
+  searchFiles,
+  readLocalPreview,
+  writeLocalFile,
+  ensureAiDoc,
+  MAX_PREVIEW_BYTES,
+};

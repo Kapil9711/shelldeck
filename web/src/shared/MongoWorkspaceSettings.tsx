@@ -81,9 +81,29 @@ function RestoreConfirmation({ onCancel, onConfirm, error }: {
   );
 }
 
+const MONGO_URI_STORAGE_KEY = 'shelldeck:mongoUri';
+
+function readSavedMongoUri(): string {
+  try {
+    return window.localStorage.getItem(MONGO_URI_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveMongoUri(value: string) {
+  try {
+    const trimmed = value.trim();
+    if (trimmed) window.localStorage.setItem(MONGO_URI_STORAGE_KEY, trimmed);
+    else window.localStorage.removeItem(MONGO_URI_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota or privacy mode errors.
+  }
+}
+
 /** Lets the user connect to MongoDB and manually save or restore their workspace. */
 export function MongoWorkspaceSettings({ token, onRestored }: { token: string; onRestored: () => void }) {
-  const [uri, setUri] = useState('');
+  const [uri, setUri] = useState(() => readSavedMongoUri());
   const [connection, setConnection] = useState<Connection>({ connected: false });
   const [operation, setOperation] = useState<'check' | 'connect' | 'save' | 'load' | null>('check');
   const [message, setMessage] = useState('');
@@ -92,8 +112,25 @@ export function MongoWorkspaceSettings({ token, onRestored }: { token: string; o
 
   useEffect(() => {
     const controller = new AbortController();
+    const savedUri = readSavedMongoUri();
     mongoRequest<Connection>(token, 'connection', { signal: controller.signal })
-      .then(setConnection)
+      .then(async (status) => {
+        if (controller.signal.aborted) return;
+        if (status.connected || !savedUri) {
+          setConnection(status);
+          return;
+        }
+        try {
+          const connected = await mongoRequest<Connection>(token, 'connection', {
+            method: 'POST',
+            body: JSON.stringify({ uri: savedUri }),
+            signal: controller.signal,
+          });
+          if (!controller.signal.aborted) setConnection(connected);
+        } catch {
+          if (!controller.signal.aborted) setConnection(status);
+        }
+      })
       .catch(() => {
         if (!controller.signal.aborted) setError('Could not check MongoDB connection.');
       })
@@ -122,9 +159,11 @@ export function MongoWorkspaceSettings({ token, onRestored }: { token: string; o
   function connect(event: FormEvent) {
     event.preventDefault();
     void run('connect', async () => {
-      const result = await mongoRequest<Connection>(token, 'connection', { method: 'POST', body: JSON.stringify({ uri }) });
+      const trimmed = uri.trim();
+      const result = await mongoRequest<Connection>(token, 'connection', { method: 'POST', body: JSON.stringify({ uri: trimmed }) });
       setConnection(result);
-      setUri('');
+      saveMongoUri(trimmed);
+      setUri(trimmed);
     });
   }
 

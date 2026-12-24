@@ -96,6 +96,7 @@ async function getGitFileDiff(cwd, filePath, staged = false) {
 async function getGitDetails(cwd) {
   let commits = [];
   let branches = [];
+  let remoteBranches = [];
   try {
     const logOut = await runGit(cwd, ['log', '-n', '20', '--pretty=format:%h|%s|%cr']);
     commits = logOut
@@ -120,11 +121,28 @@ async function getGitDetails(cwd) {
   } catch {
     branches = [];
   }
-  return { commits, branches };
+  try {
+    const remoteOut = await runGit(cwd, ['branch', '-r', '--format=%(refname:short)']);
+    remoteBranches = remoteOut
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((name) => name && !name.endsWith('/HEAD') && name !== 'origin');
+  } catch {
+    remoteBranches = [];
+  }
+  return { commits, branches, remoteBranches };
 }
 
-function checkoutRef(cwd, ref) {
+async function checkoutRef(cwd, ref) {
   if (!ref) throw new Error('Ref is required');
+  if (ref.startsWith('origin/')) {
+    const localName = ref.slice('origin/'.length);
+    try {
+      return await runGit(cwd, ['checkout', localName]);
+    } catch {
+      return runGit(cwd, ['checkout', '--track', ref]);
+    }
+  }
   return runGit(cwd, ['checkout', ref]);
 }
 

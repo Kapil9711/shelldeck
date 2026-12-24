@@ -114,10 +114,11 @@ function FileContextMenu({ label, x, y, onClose, children, withinDialog = false 
   return withinDialog ? panel : createPortal(panel, document.body);
 }
 
-/** Renders the selected item's clipboard, reveal, and rename actions at the context-menu position. */
-export function FileActionsMenu({ entry, root, token, sshId, x, y, onRename, onClose, onError }: {
+/** Renders the selected item's clipboard, reveal, copy/paste, and rename actions at the context-menu position. */
+export function FileActionsMenu({ entry, root, token, sshId, x, y, hasCopiedItem, onCopyItem, onPaste, onPasteFromFinder, onRename, onTrash, onClose, onError }: {
   entry: FileEntry; root: string; token: string; sshId?: string | null; x: number; y: number;
-  onRename: () => void; onClose: () => void; onError: (message: string) => void;
+  hasCopiedItem?: boolean; onCopyItem?: () => void; onPaste?: () => void; onPasteFromFinder?: () => void;
+  onRename: () => void; onTrash?: () => void; onClose: () => void; onError: (message: string) => void;
 }) {
   const copy = async (value: string) => {
     onClose();
@@ -146,12 +147,64 @@ export function FileActionsMenu({ entry, root, token, sshId, x, y, onRename, onC
   const kind = entry.isDirectory ? 'folder' : 'file';
   return (
     <FileContextMenu label={`Actions for ${entry.name}`} x={x} y={y} onClose={onClose}>
+      {!sshId && onCopyItem && <button role="menuitem" onClick={() => { onClose(); onCopyItem(); }}>Copy {kind}</button>}
+      {!sshId && hasCopiedItem && onPaste && <button role="menuitem" onClick={() => { onClose(); onPaste(); }}>Paste</button>}
+      {!sshId && onPasteFromFinder && <button role="menuitem" onClick={() => { onClose(); onPasteFromFinder(); }}>Paste from Finder</button>}
       <button role="menuitem" onClick={() => void copy(quotedName(entry.name))}>Copy {kind} name in quotes</button>
       <button role="menuitem" onClick={() => void copy(entry.path)}>Copy absolute path</button>
       <button role="menuitem" onClick={() => void copy(relativeFilePath(entry.path, root))}>Copy relative path</button>
       {!sshId && <button role="menuitem" onClick={() => void reveal()}>Reveal in Finder</button>}
       <button role="menuitem" onClick={onRename}>Rename…</button>
+      {!sshId && onTrash && <button role="menuitem" onClick={() => { onClose(); onTrash(); }} style={{ color: 'var(--danger, #f85149)' }}>Move to Bin</button>}
     </FileContextMenu>
+  );
+}
+
+/** Renders paste actions when right-clicking empty space inside a local File Explorer. */
+export function FolderPasteMenu({ x, y, hasCopiedItem, onPaste, onPasteFromFinder, onClose }: {
+  x: number; y: number; hasCopiedItem: boolean; onPaste: () => void; onPasteFromFinder: () => void; onClose: () => void;
+}) {
+  return (
+    <FileContextMenu label="Folder actions" x={x} y={y} onClose={onClose}>
+      {hasCopiedItem && <button role="menuitem" onClick={() => { onClose(); onPaste(); }}>Paste</button>}
+      <button role="menuitem" onClick={() => { onClose(); onPasteFromFinder(); }}>Paste from Finder</button>
+    </FileContextMenu>
+  );
+}
+
+/** Confirms moving a dragged file or folder into another directory. */
+export function ConfirmMoveDialog({ name, targetDir, moving, error, onConfirm, onClose }: {
+  name: string; targetDir: string; moving: boolean; error: string; onConfirm: () => void; onClose: () => void;
+}) {
+  return (
+    <FileDialog title="Move item" onClose={onClose}>
+      <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)', fontSize: 13 }}>
+        Are you sure you want to move <strong>{name}</strong> to <strong>{targetDir}</strong>?
+      </p>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <div className={styles.actions}>
+        <button type="button" onClick={onClose} disabled={moving}>Cancel</button>
+        <button type="button" onClick={onConfirm} disabled={moving}>{moving ? 'Moving…' : 'Move'}</button>
+      </div>
+    </FileDialog>
+  );
+}
+
+/** Confirms moving a local file or folder to the system Bin/Trash. */
+export function ConfirmTrashDialog({ name, deleting, error, onConfirm, onClose }: {
+  name: string; deleting: boolean; error: string; onConfirm: () => void; onClose: () => void;
+}) {
+  return (
+    <FileDialog title="Move to Bin" onClose={onClose}>
+      <p style={{ margin: '0 0 12px', color: 'var(--text-secondary)', fontSize: 13 }}>
+        Are you sure you want to move <strong>{name}</strong> to the Bin?
+      </p>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <div className={styles.actions}>
+        <button type="button" onClick={onClose} disabled={deleting}>Cancel</button>
+        <button type="button" onClick={onConfirm} disabled={deleting}>{deleting ? 'Moving…' : 'Move to Bin'}</button>
+      </div>
+    </FileDialog>
   );
 }
 

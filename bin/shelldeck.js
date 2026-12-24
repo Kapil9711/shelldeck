@@ -10,6 +10,17 @@ const { getConfig } = require('../server/config/env');
 const { startServer } = require('../server');
 
 const PID_FILE = path.join(os.tmpdir(), 'shelldeck.pid');
+const SESSION_FILE = path.join(os.tmpdir(), 'shelldeck-session.json');
+
+function cleanupTempFiles() {
+  for (const file of [PID_FILE, SESSION_FILE]) {
+    try {
+      fs.unlinkSync(file);
+    } catch {
+      // Ignore missing files
+    }
+  }
+}
 
 function getRunningUrl(host, port) {
   try {
@@ -90,18 +101,30 @@ function openStandaloneWindow(url) {
 }
 
 function stopDaemon() {
+  let pid = 0;
   try {
-    const pid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+    pid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
     if (pid > 0) {
       process.kill(pid, 'SIGTERM');
     }
   } catch {
     // Not running or no PID file
   }
-  try {
-    fs.unlinkSync(PID_FILE);
-  } catch {
-    // Ignore
+  cleanupTempFiles();
+  return pid;
+}
+
+async function waitForStop(host, port, pid) {
+  for (let i = 0; i < 20; i++) {
+    if (!(await isAlreadyRunning(host, port))) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  if (pid > 0) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Process already exited
+    }
   }
 }
 
@@ -116,7 +139,7 @@ function spawnDaemon() {
 (async () => {
   try {
     const arg = process.argv[2];
-    if (arg === 'desktop') {
+    if (!arg || arg === 'desktop') {
       await require('../desktop/launch').launch();
       return;
     }
@@ -135,22 +158,26 @@ function spawnDaemon() {
     }
 
     if (arg === 'restart') {
-      stopDaemon();
-      for (let i = 0; i < 20; i++) {
-        if (!(await isAlreadyRunning(host, port))) break;
-        await new Promise((r) => setTimeout(r, 150));
+      const pid = stopDaemon();
+      await waitForStop(host, port, pid);
+      cleanupTempFiles();
+      await require('../desktop/launch').launch();
+      return;
+    }
+
+    if (arg === 'browser') {
+      if (await isAlreadyRunning(host, port)) {
+        const url = getRunningUrl(host, port);
+        await openStandaloneWindow(url);
+        return;
       }
+
       spawnDaemon();
       return;
     }
 
-    if (await isAlreadyRunning(host, port)) {
-      const url = getRunningUrl(host, port);
-      await openStandaloneWindow(url);
-      return;
-    }
-
-    spawnDaemon();
+    console.error(`Unknown command: ${arg}\nUsage: shelldeck [browser|desktop|stop|restart]`);
+    process.exit(1);
   } catch (err) {
     console.error('Failed to start ShellDeck:', err);
     process.exit(1);

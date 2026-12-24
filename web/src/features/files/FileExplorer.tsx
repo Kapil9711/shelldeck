@@ -14,7 +14,20 @@ import {
   Shield,
 } from 'lucide-react';
 import { getFileIcon } from './fileIcons';
-import { FileActionsMenu, FindFileDialog, RenameFileDialog, relativeFilePath } from './FileExplorerActions';
+import { ConfirmMoveDialog, ConfirmTrashDialog, FileActionsMenu, FindFileDialog, FolderPasteMenu, RenameFileDialog, relativeFilePath } from './FileExplorerActions';
+
+const DRAG_FILE_MIME = 'application/x-shelldeck-file';
+let copiedFileEntry: FileEntry | null = null;
+
+function parentDir(filePath: string) {
+  const trimmed = filePath.replace(/[\\/]+$/, '');
+  const idx = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  return idx > 0 ? trimmed.slice(0, idx) : '/';
+}
+
+function notifyFilesChanged() {
+  window.dispatchEvent(new CustomEvent('shelldeck:files-changed'));
+}
 import { useExplorerPreferences } from './explorerPreferences';
 import { refreshExpandedFolders } from './refreshExpandedFolders.mjs';
 
@@ -85,6 +98,14 @@ export function FileExplorer({
   const { sort, setSort, showHidden, toggleHidden } = useExplorerPreferences();
   const [searchOpen, setSearchOpen] = useState(false);
   const [renameEntry, setRenameEntry] = useState<FileEntry | null>(null);
+  const [folderMenu, setFolderMenu] = useState<{ x: number; y: number } | null>(null);
+  const [pendingMove, setPendingMove] = useState<{ entry: FileEntry; targetDir: string } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState('');
+  const [pendingTrash, setPendingTrash] = useState<FileEntry | null>(null);
+  const [trashing, setTrashing] = useState(false);
+  const [trashError, setTrashError] = useState('');
+  const [dragOver, setDragOver] = useState(false);
   const [menu, setMenu] = useState<{ entry: FileEntry; x: number; y: number; anchor: HTMLButtonElement } | null>(null);
   const [useSudo, setUseSudo] = useState(false);
   const [sudoPrompt, setSudoPrompt] = useState<{ password: string; error: string; retry: () => Promise<void> } | null>(null);
@@ -93,7 +114,7 @@ export function FileExplorer({
   const activeFileElRef = useRef<HTMLButtonElement | null>(null);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
-  const refreshPaused = Boolean(creating || renameEntry || sudoPrompt);
+  const refreshPaused = Boolean(creating || renameEntry || sudoPrompt || pendingMove || pendingTrash);
   const dismissMenu = useCallback(() => setMenu(null), []);
 
   const loadDir = async (target?: string, sudoOverride?: boolean) => {
@@ -291,6 +312,104 @@ export function FileExplorer({
     '.cache',
   ]);
 
+  useEffect(() => {
+    if (!token || !currentPath) return;
+    const onFilesChanged = () => { void loadDir(currentPath, useSudo); };
+    window.addEventListener('shelldeck:files-changed', onFilesChanged);
+    return () => window.removeEventListener('shelldeck:files-changed', onFilesChanged);
+  }, [token, currentPath, useSudo]);
+
+  const pasteInto = async (targetDir: string) => {
+    if (!copiedFileEntry || sshId) return;
+    try {
+      const res = await fetch(`/api/files/copy?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourcePath: copiedFileEntry.path, targetDir }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'Could not paste item.');
+      }
+      notifyFilesChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not paste item.');
+    }
+  };
+
+  const pasteFromFinder = async (targetDir: string) => {
+    if (sshId) return;
+    try {
+      const clipRes = await fetch(`/api/files/clipboard?token=${encodeURIComponent(token)}`);
+      const clipData = await clipRes.json().catch(() => null);
+      const paths: string[] = Array.isArray(clipData?.paths) ? clipData.paths : [];
+      if (!paths.length) {
+        setError('No file found on the Finder clipboard.');
+        return;
+      }
+      for (const sourcePath of paths) {
+        const res = await fetch(`/api/files/copy?token=${encodeURIComponent(token)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sourcePath, targetDir }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => null);
+          throw new Error(data?.error || 'Could not paste from Finder.');
+        }
+      }
+      notifyFilesChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not paste from Finder.');
+    }
+  };
+
+  const confirmMove = async () => {
+    if (!pendingMove || sshId) return;
+    setMoving(true);
+    setMoveError('');
+    try {
+      const res = await fetch(`/api/files/move?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sourcePath: pendingMove.entry.path, targetDir: pendingMove.targetDir }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'Could not move item.');
+      }
+      setPendingMove(null);
+      notifyFilesChanged();
+    } catch (err) {
+      setMoveError(err instanceof Error ? err.message : 'Could not move item.');
+    } finally {
+      setMoving(false);
+    }
+  };
+
+  const confirmTrash = async () => {
+    if (!pendingTrash || sshId) return;
+    setTrashing(true);
+    setTrashError('');
+    try {
+      const res = await fetch(`/api/files/trash?token=${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: pendingTrash.path }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error(data?.error || 'Could not move item to Bin.');
+      }
+      setPendingTrash(null);
+      notifyFilesChanged();
+    } catch (err) {
+      setTrashError(err instanceof Error ? err.message : 'Could not move item to Bin.');
+    } finally {
+      setTrashing(false);
+    }
+  };
+
   const renderTreeEntries = (list: FileEntry[], depth = 0): React.ReactNode =>
     visibleEntries(list)
       .map((entry) => {
@@ -304,6 +423,10 @@ export function FileExplorer({
               draggable
               onDragStart={(e) => {
                 e.dataTransfer.setData('text/plain', entry.path);
+                if (!sshId) {
+                  e.dataTransfer.setData(DRAG_FILE_MIME, JSON.stringify({ path: entry.path, name: entry.name, isDirectory: entry.isDirectory }));
+                  e.dataTransfer.effectAllowed = 'move';
+                }
               }}
               onClick={() => (entry.isDirectory ? toggleTreeFolder(entry.path) : void openFile(entry.path))}
               onContextMenu={(event) => openActions(event, entry)}
@@ -349,10 +472,44 @@ export function FileExplorer({
   return (
     <div
       onFocus={onFocus}
-      onContextMenu={(event) => event.preventDefault()}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        if (!sshId && event.target === event.currentTarget) {
+          dismissMenu();
+          setFolderMenu({ x: event.clientX, y: event.clientY });
+        }
+      }}
+      onDragOver={(event) => {
+        if (!sshId && event.dataTransfer.types.includes(DRAG_FILE_MIME)) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragOver(false);
+      }}
+      onDrop={(event) => {
+        setDragOver(false);
+        if (sshId) return;
+        const raw = event.dataTransfer.getData(DRAG_FILE_MIME);
+        if (!raw) return;
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          const entry = JSON.parse(raw) as FileEntry;
+          if (!entry?.path || !currentPath || parentDir(entry.path) === currentPath) return;
+          setMoveError('');
+          setPendingMove({ entry, targetDir: currentPath });
+        } catch {
+          // Ignore malformed drag payload.
+        }
+      }}
       style={{
         width: '100%',
         background: 'var(--bg-panel)',
+        outline: dragOver ? '2px dashed var(--accent-blue)' : undefined,
+        outlineOffset: -2,
         display: 'flex',
         flexDirection: 'column',
         height: '100%',
@@ -598,9 +755,37 @@ export function FileExplorer({
         root={currentPath}
         token={token}
         sshId={sshId}
+        hasCopiedItem={Boolean(copiedFileEntry)}
+        onCopyItem={() => { copiedFileEntry = menu.entry; }}
+        onPaste={() => void pasteInto(menu.entry.isDirectory ? menu.entry.path : parentDir(menu.entry.path))}
+        onPasteFromFinder={() => void pasteFromFinder(menu.entry.isDirectory ? menu.entry.path : parentDir(menu.entry.path))}
         onClose={() => { dismissMenu(); menu.anchor.focus(); }}
         onRename={() => { setRenameEntry(menu.entry); dismissMenu(); }}
+        onTrash={() => { setTrashError(''); setPendingTrash(menu.entry); }}
         onError={setError}
+      />}
+      {folderMenu && !sshId && <FolderPasteMenu
+        x={folderMenu.x}
+        y={folderMenu.y}
+        hasCopiedItem={Boolean(copiedFileEntry)}
+        onPaste={() => void pasteInto(currentPath)}
+        onPasteFromFinder={() => void pasteFromFinder(currentPath)}
+        onClose={() => setFolderMenu(null)}
+      />}
+      {pendingMove && <ConfirmMoveDialog
+        name={pendingMove.entry.name}
+        targetDir={pendingMove.targetDir}
+        moving={moving}
+        error={moveError}
+        onConfirm={() => void confirmMove()}
+        onClose={() => { if (!moving) { setPendingMove(null); setMoveError(''); } }}
+      />}
+      {pendingTrash && <ConfirmTrashDialog
+        name={pendingTrash.name}
+        deleting={trashing}
+        error={trashError}
+        onConfirm={() => void confirmTrash()}
+        onClose={() => { if (!trashing) { setPendingTrash(null); setTrashError(''); } }}
       />}
       {renameEntry && <RenameFileDialog
         entry={renameEntry}

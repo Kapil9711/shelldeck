@@ -13,7 +13,7 @@ const { WebSocketServer } = require('ws');
 const { getConfig } = require('./config/env');
 const { attachLocalPty, getPtyCwd, isPtyBusy } = require('./features/terminal/ptyManager');
 const { readSearchFile, searchContent } = require('./features/files/contentSearch');
-const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc, renameLocalEntry, searchFiles } = require('./features/files/fileService');
+const { listLocalDir, readLocalPreview, writeLocalFile, ensureAiDoc, renameLocalEntry, copyLocalEntry, moveLocalEntry, trashLocalEntry, readSystemClipboardFiles, searchFiles } = require('./features/files/fileService');
 const { connectSsh, attachSshShell, setSudoPassword, listSshDir, readSshPreview, writeSshFile, createSshEntry, renameSshEntry, searchSshFiles, searchSshContent, execSshCommand, listProfiles, saveProfile, deleteProfile } = require('./features/ssh/sshService');
 const {
   getGitStatus,
@@ -307,6 +307,51 @@ async function startServer() {
         ? await renameSshEntry(String(sshId), filePath, name, Boolean(sudo))
         : await renameLocalEntry(filePath, name);
       res.json(result);
+    } catch (err) {
+      sendFileError(res, err);
+    }
+  });
+
+  app.post('/api/files/copy', async (req, res) => {
+    const { sourcePath, targetDir, sshId } = req.body || {};
+    if (sshId) return res.status(400).json({ error: 'Copy/paste is only available for local files.' });
+    if (typeof sourcePath !== 'string' || typeof targetDir !== 'string') {
+      return res.status(400).json({ error: 'Missing sourcePath or targetDir.' });
+    }
+    try {
+      res.json(await copyLocalEntry(sourcePath, targetDir));
+    } catch (err) {
+      sendFileError(res, err);
+    }
+  });
+
+  app.post('/api/files/move', async (req, res) => {
+    const { sourcePath, targetDir, sshId } = req.body || {};
+    if (sshId) return res.status(400).json({ error: 'Drag-to-move is only available for local files.' });
+    if (typeof sourcePath !== 'string' || typeof targetDir !== 'string') {
+      return res.status(400).json({ error: 'Missing sourcePath or targetDir.' });
+    }
+    try {
+      res.json(await moveLocalEntry(sourcePath, targetDir));
+    } catch (err) {
+      sendFileError(res, err);
+    }
+  });
+
+  app.post('/api/files/trash', async (req, res) => {
+    const { path: filePath, sshId } = req.body || {};
+    if (sshId) return res.status(400).json({ error: 'Move to Bin is only available for local files.' });
+    if (typeof filePath !== 'string') return res.status(400).json({ error: 'Missing path.' });
+    try {
+      res.json(await trashLocalEntry(filePath));
+    } catch (err) {
+      sendFileError(res, err);
+    }
+  });
+
+  app.get('/api/files/clipboard', async (_req, res) => {
+    try {
+      res.json(await readSystemClipboardFiles());
     } catch (err) {
       sendFileError(res, err);
     }

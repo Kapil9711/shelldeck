@@ -41,6 +41,7 @@ export function FilePreviewDialog({
 }: FilePreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const activeFileRef = useRef<HTMLDivElement>(null);
+  const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const files = openPreviews?.some((file) => file.path === preview.path)
     ? openPreviews
@@ -99,22 +100,35 @@ export function FilePreviewDialog({
 
   useEffect(() => () => definitionRequest.current?.abort(), [scope, sshId]);
 
-  const activeFolder =
+  const fileFolder =
     folderOrder.find((root) => isFileInExplorer(preview.path, root)) ?? previewDirectory(preview.path);
+  const [selectedFolder, setSelectedFolder] = useState<string>(() => folderOrder[0] || fileFolder);
+  const activeFolder =
+    (selectedFolder && folderOrder.includes(selectedFolder) ? selectedFolder : undefined) ??
+    folderOrder[0] ??
+    fileFolder;
   const prevPreviewPathRef = useRef(preview.path);
 
   useEffect(() => {
     const switchedFile = prevPreviewPathRef.current !== preview.path;
     prevPreviewPathRef.current = preview.path;
-    if (!activeFolder) return;
-    setCollapsedFolders((prev) => (prev[activeFolder] ? { ...prev, [activeFolder]: false } : prev));
-    if (switchedFile) {
+    if (switchedFile && fileFolder) {
+      setSelectedFolder(fileFolder);
+      setCollapsedFolders((prev) => (prev[fileFolder] ? { ...prev, [fileFolder]: false } : prev));
       setFolderOrder((prev) => {
-        if (!prev.includes(activeFolder) || prev[0] === activeFolder) return prev;
-        return [activeFolder, ...prev.filter((dir) => dir !== activeFolder)];
+        if (!prev.includes(fileFolder) || prev[0] === fileFolder) return prev;
+        return [fileFolder, ...prev.filter((dir) => dir !== fileFolder)];
       });
+    } else if (activeFolder) {
+      setCollapsedFolders((prev) => (prev[activeFolder] ? { ...prev, [activeFolder]: false } : prev));
     }
-  }, [activeFolder, preview.path]);
+  }, [activeFolder, fileFolder, preview.path]);
+
+  useEffect(() => {
+    if (sidebarScrollRef.current) {
+      sidebarScrollRef.current.scrollTop = 0;
+    }
+  }, [activeFolder]);
 
   useEffect(() => {
     setFolderOrder((prev) => {
@@ -381,7 +395,7 @@ export function FilePreviewDialog({
           <div hidden={showSearch} className={styles.explorerHeading}><FolderTree size={15} aria-hidden="true" /> Files</div>
           <div ref={explorerSlot} className={styles.explorerBody} hidden={showSearch}>
             {!explorerSlot && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '6px 0', overflowY: 'auto', height: '100%' }}>
+              <div ref={sidebarScrollRef} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '6px 0', overflowY: 'auto', height: '100%' }}>
                 {(folderOrder.length ? folderOrder : [initialFolder].filter(Boolean)).map((folderPath) => {
                   const collapsed = Boolean(collapsedFolders[folderPath]);
                   const isSelectedFolder = folderPath === activeFolder;

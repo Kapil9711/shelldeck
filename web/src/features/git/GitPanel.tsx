@@ -31,6 +31,7 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
   const [diffModal, setDiffModal] = useState<{ filePath: string; staged: boolean; diff: string } | null>(null);
   const [commits, setCommits] = useState<Array<{ hash: string; message: string; time: string }>>([]);
   const [branches, setBranches] = useState<Array<{ name: string; current: boolean }>>([]);
+  const [remoteBranches, setRemoteBranches] = useState<string[]>([]);
   const [showCommitBox, setShowCommitBox] = useState(true);
   const [showCommits, setShowCommits] = useState(false);
   const [showBranches, setShowBranches] = useState(false);
@@ -76,6 +77,7 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
           const det = await detRes.json();
           setCommits(det.commits || []);
           setBranches(det.branches || []);
+          setRemoteBranches(det.remoteBranches || []);
         }
       }
     } catch (err) {
@@ -493,6 +495,47 @@ export function GitPanel({ token, termId, onOpenFile }: GitPanelProps) {
                     </div>
                   </div>
                 ))}
+                {remoteBranches.length > 0 && (
+                  <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+                    <div
+                      style={{
+                        color: 'var(--text-muted)',
+                        fontSize: 11,
+                        fontWeight: 600,
+                        marginBottom: 4,
+                      }}
+                    >
+                      ORIGIN BRANCHES ({remoteBranches.length})
+                    </div>
+                    {remoteBranches.map((name) => (
+                      <div
+                        key={name}
+                        style={{
+                          padding: '4px 6px',
+                          borderRadius: 4,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                        }}
+                      >
+                        <span
+                          onClick={() => postGit('/api/git/checkout', { ref: name })}
+                          title={`Switch to ${name}`}
+                          style={{
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            cursor: 'pointer',
+                            color: 'var(--text-secondary)',
+                            flex: 1,
+                          }}
+                        >
+                          {name}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
