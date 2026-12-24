@@ -9,6 +9,9 @@ export interface AppearancePrefs {
   theme: 'wave' | 'midnight' | 'dracula' | 'tokyonight' | 'nord' | 'monokai';
   accent: string;
   iconPack: 'material' | 'minimal';
+  editorLineHeight?: number;
+  editorLetterSpacing?: number;
+  formatOnSave?: boolean;
 }
 
 export const DEFAULT_PREFS: AppearancePrefs = {
@@ -16,6 +19,9 @@ export const DEFAULT_PREFS: AppearancePrefs = {
   theme: 'wave',
   accent: '#3fb950',
   iconPack: 'material',
+  editorLineHeight: 22,
+  editorLetterSpacing: 0.4,
+  formatOnSave: true,
 };
 
 interface SettingsModalProps {
@@ -173,6 +179,59 @@ export function SettingsModal({ open, token, prefs, onChangePrefs, onClose, onIm
             <option value="material">Material (Colorful Badges)</option>
             <option value="minimal">Minimal (Outline)</option>
           </select>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--bg-elevated)', padding: 12, borderRadius: 8, border: '1px solid var(--border)' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', letterSpacing: 0.4 }}>EDITOR</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '110px 1fr', gap: 10, alignItems: 'center', fontSize: 12.5 }}>
+            <span style={{ color: 'var(--text-muted)' }}>Line Height</span>
+            <input
+              type="number"
+              min={14}
+              max={40}
+              step={1}
+              value={prefs.editorLineHeight ?? 22}
+              onChange={(e) => updatePref('editorLineHeight', Number(e.target.value) || 22)}
+              style={{
+                width: '100%',
+                padding: '6px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-root)',
+                color: 'var(--text-primary)',
+                fontSize: 12.5,
+              }}
+            />
+
+            <span style={{ color: 'var(--text-muted)' }}>Letter Spacing</span>
+            <input
+              type="number"
+              min={-1}
+              max={4}
+              step={0.1}
+              value={prefs.editorLetterSpacing ?? 0.4}
+              onChange={(e) => updatePref('editorLetterSpacing', Number(e.target.value))}
+              style={{
+                width: '100%',
+                padding: '6px 10px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-root)',
+                color: 'var(--text-primary)',
+                fontSize: 12.5,
+              }}
+            />
+
+            <span style={{ color: 'var(--text-muted)' }}>Format on Save</span>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--text-primary)' }}>
+              <input
+                type="checkbox"
+                checked={prefs.formatOnSave ?? true}
+                onChange={(e) => updatePref('formatOnSave', e.target.checked)}
+              />
+              <span>Prettify code when saving</span>
+            </label>
           </div>
         </div>
 

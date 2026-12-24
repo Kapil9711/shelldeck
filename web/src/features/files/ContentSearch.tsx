@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type { FileLocation } from './FilePreview';
 import styles from './FilePreviewDialog.module.css';
 
@@ -44,13 +45,14 @@ function saveLastSearch(value: string) {
 
 /** Displays workspace search results and opens the selected line. */
 export function ContentSearch({
-  scope, definitions, initialQuery, searchTrigger, onOpen,
+  scope, definitions, initialQuery, searchTrigger, onOpen, onClose,
 }: {
   scope: SearchScope;
   definitions?: { word: string; matches: ContentMatch[]; limited: boolean };
   initialQuery?: string;
   searchTrigger?: number;
   onOpen: (match: ContentMatch) => void;
+  onClose?: () => void;
 }) {
   const { root, token, sshId } = scope;
   const [query, setQuery] = useState(() => initialQuery?.trim() || readLastSearch());
@@ -100,7 +102,15 @@ export function ContentSearch({
   const visible = definitions ?? result;
   return (
     <section className={styles.search} aria-label={definitions ? 'Definitions' : 'Search files'}>
-      {definitions ? <strong>Definitions of {definitions.word}</strong> : (
+      <div className={styles.searchHeader}>
+        <strong>{definitions ? `Definitions of ${definitions.word}` : 'Search'}</strong>
+        {onClose && (
+          <button type="button" className={styles.closeFile} onClick={onClose} aria-label="Close search" title="Close search (Esc)">
+            <X size={14} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      {!definitions && (
         <input ref={input} value={query} aria-label="Search file contents" placeholder="Search file contents"
           maxLength={256}
           onChange={(event) => {
@@ -123,12 +133,22 @@ export function ContentSearch({
           : needle ? 'Searching…' : '')}
       </div>
       <div className={styles.searchResults}>
-        {visible?.matches.map((match) => (
-          <button type="button" key={`${match.path}:${match.line}`} onClick={() => onOpen(match)}>
-            <span>{match.path.startsWith(root.replace(/\/$/, '') + '/') ? match.path.slice(root.replace(/\/$/, '').length + 1) : match.path}:{match.line}</span>
-            <code>{match.text}</code>
-          </button>
-        ))}
+        {visible?.matches.map((match) => {
+          const cleanRoot = root.replace(/\/+$/, '');
+          const rootName = cleanRoot.split('/').pop();
+          const relative = match.path.startsWith(cleanRoot + '/')
+            ? match.path.slice(cleanRoot.length + 1)
+            : match.path;
+          const displayPath = match.path.startsWith(cleanRoot + '/') && rootName
+            ? `${rootName}/${relative}`
+            : relative;
+          return (
+            <button type="button" key={`${match.path}:${match.line}`} onClick={() => onOpen(match)}>
+              <span>{displayPath}:{match.line}</span>
+              <code>{match.text}</code>
+            </button>
+          );
+        })}
       </div>
     </section>
   );

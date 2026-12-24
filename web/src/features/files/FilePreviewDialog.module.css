@@ -237,6 +237,15 @@
   flex: 1;
 }
 
+.searchHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-primary);
+}
+
 .search input {
   width: 100%;
   padding: 7px 9px;

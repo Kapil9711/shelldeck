@@ -184,6 +184,41 @@ export default function HomePage() {
   };
 
   const activeTab = tabs.find((t) => t.id === activeTabId) || tabs[0];
+  const lastPreviewByTabRef = useRef<Record<string, PreviewData>>({});
+  if (activeTab.preview) {
+    lastPreviewByTabRef.current[activeTab.id] = activeTab.preview;
+  }
+
+  useEffect(() => {
+    if (!token || activeTab.sshSession) return;
+    const collectLeaves = (node: TermNode): string[] =>
+      node.type === 'leaf' ? [node.id] : [...collectLeaves(node.children[0]), ...collectLeaves(node.children[1])];
+    const termIds = collectLeaves(activeTab.termTree);
+    let cancelled = false;
+    const refreshCwds = async () => {
+      const updates: Record<string, string> = {};
+      await Promise.all(
+        termIds.map(async (id) => {
+          try {
+            const res = await fetch(`/api/terminal/cwd?token=${encodeURIComponent(token)}&termId=${encodeURIComponent(id)}`);
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.cwd) updates[id] = data.cwd;
+            }
+          } catch {}
+        }),
+      );
+      if (!cancelled && Object.keys(updates).length) {
+        setTermCwds((prev) => ({ ...prev, ...updates }));
+      }
+    };
+    void refreshCwds();
+    const timer = window.setInterval(refreshCwds, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [token, activeTab.id, activeTab.sshSession, activeTab.termTree]);
   const visibleExplorers = paneOrder.includes('files') ? activeTab.fileExplorers.filter((pane) => !activeTab.maximizedBlock || activeTab.maximizedBlock === pane.id) : [];
   const previewExplorer = visibleExplorers.find((pane) => pane.id === activeTab.previewExplorer?.id);
   const shortcutExplorer = visibleExplorers.find((pane) => pane.id === activeBlock) ?? visibleExplorers[0];
@@ -262,7 +297,8 @@ export default function HomePage() {
       e.stopPropagation();
       if (e.repeat) return;
       if (activeTab.preview) {
-        updateActiveTab({ preview: null });
+        // Let FilePreviewDialog handle Cmd+J so it can prompt for unsaved changes before closing.
+        return;
       } else if (activeBlock && activeBlock.startsWith('term-')) {
         void handleOpenPreviewForTerminal(activeBlock);
       } else if (activeTab.openPreviews?.length) {
@@ -608,7 +644,10 @@ export default function HomePage() {
     const nextFolders = normalizedCwd
       ? [normalizedCwd, ...prevFolders.filter((item) => (item.replace(/\/+$/, '') || '/') !== normalizedCwd)]
       : prevFolders;
-    const existing = activeTab.preview ?? activeTab.openPreviews?.[0];
+    const remembered = lastPreviewByTabRef.current[activeTab.id];
+    const existing = activeTab.preview
+      ?? (remembered && activeTab.openPreviews?.some((f) => f.path === remembered.path) ? remembered : undefined)
+      ?? activeTab.openPreviews?.[activeTab.openPreviews.length - 1];
     const nextPreview = existing ?? {
       path: `${folder}/__workspace__`,
       name,
@@ -864,7 +903,7 @@ export default function HomePage() {
                   <div key={termId} style={{ flex: 1, minWidth: 100, minHeight: 80, height: '100%' }}>
                     <BlockFrame
                       title="Terminal"
-                      badge={activeTab.sshSession ? activeTab.sshSession.label : 'local'}
+                      badge={activeTab.sshSession ? activeTab.sshSession.label : (termCwds[termId]?.replace(/\/+$/, '').split('/').pop() || 'local')}
                       icon={<Terminal size={13} color="var(--accent)" />}
                       active={activeBlock === termId}
                       maximized={activeTab.maximizedBlock === 'terminal'}
@@ -1058,7 +1097,7 @@ export default function HomePage() {
                     >
                       <BlockFrame
                         title="Files"
-                        badge={activeTab.sshSession ? 'sftp' : 'local'}
+                        badge={activeTab.sshSession ? 'sftp' : (pane.initialPath?.replace(/\/+$/, '').split('/').pop() || 'local')}
                         icon={<FolderTree size={13} color="var(--accent-blue)" />}
                         active={activeBlock === pane.id}
                         maximized={activeTab.maximizedBlock === pane.id}
@@ -1908,6 +1947,9 @@ export default function HomePage() {
           explorerSlot={previewExplorer ? setPreviewExplorerSlot : undefined}
           folders={activeTab.previewFolders}
           onFoldersChange={(previewFolders) => updateActiveTab({ previewFolders })}
+          editorLineHeight={prefs.editorLineHeight}
+          editorLetterSpacing={prefs.editorLetterSpacing}
+          formatOnSave={prefs.formatOnSave}
           onBrowseFile={openFilePreview}
           onClose={() => updateActiveTab({ preview: null })}
           onSelect={(preview) => updateActiveTab({ preview })}

@@ -21,6 +21,9 @@ interface FilePreviewDialogProps {
   explorerSlot?: RefCallback<HTMLElement>;
   folders?: string[];
   onFoldersChange?: (folders: string[]) => void;
+  editorLineHeight?: number;
+  editorLetterSpacing?: number;
+  formatOnSave?: boolean;
   onBrowseFile: (filePath: string, sudo: boolean) => void | Promise<void>;
   onClose: () => void;
   onSelect: (preview: PreviewData) => void;
@@ -32,7 +35,8 @@ interface FilePreviewDialogProps {
 
 /** Displays the active file and its open tabs in a full-viewport modal. */
 export function FilePreviewDialog({
-  preview, openPreviews, token, sshId, explorerRoot, explorerSlot, folders, onFoldersChange, onBrowseFile,
+  preview, openPreviews, token, sshId, explorerRoot, explorerSlot, folders, onFoldersChange,
+  editorLineHeight, editorLetterSpacing, formatOnSave, onBrowseFile,
   onClose, onSelect, onReorder, onCloseFile, onOpenFile, onUpdated,
 }: FilePreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -47,6 +51,13 @@ export function FilePreviewDialog({
 
   const [showSearch, setShowSearch] = useState(false);
   const [showFindFile, setShowFindFile] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(() => {
+    try {
+      return window.localStorage.getItem('shelldeck:previewSidebarHidden') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [localFolderOrder, setLocalFolderOrder] = useState<string[]>(() => {
     const roots: string[] = [];
     const addRoot = (candidate: string) => {
@@ -74,11 +85,12 @@ export function FilePreviewDialog({
   const [draggedPath, setDraggedPath] = useState<string | null>(null);
   const [dragOverPath, setDragOverPath] = useState<string | null>(null);
   const [pendingSwitch, setPendingSwitch] = useState<
-    { type: 'select'; file: PreviewData } | { type: 'open'; path: string; match?: FileLocation } | null
+    { type: 'select'; file: PreviewData } | { type: 'open'; path: string; match?: FileLocation } | { type: 'close' } | null
   >(null);
   const [savingBeforeSwitch, setSavingBeforeSwitch] = useState(false);
   const dirtyRef = useRef(false);
   const saveActiveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const getSelectionRef = useRef<(() => string) | null>(null);
   const [definitions, setDefinitions] = useState<{ word: string; matches: ContentMatch[]; limited: boolean }>();
   const [location, setLocation] = useState<FileLocation>();
   const [navigationStatus, setNavigationStatus] = useState('');
@@ -89,15 +101,20 @@ export function FilePreviewDialog({
 
   const activeFolder =
     folderOrder.find((root) => isFileInExplorer(preview.path, root)) ?? previewDirectory(preview.path);
+  const prevPreviewPathRef = useRef(preview.path);
 
   useEffect(() => {
+    const switchedFile = prevPreviewPathRef.current !== preview.path;
+    prevPreviewPathRef.current = preview.path;
     if (!activeFolder) return;
     setCollapsedFolders((prev) => (prev[activeFolder] ? { ...prev, [activeFolder]: false } : prev));
-    setFolderOrder((prev) => {
-      if (!prev.includes(activeFolder) || prev[0] === activeFolder) return prev;
-      return [activeFolder, ...prev.filter((dir) => dir !== activeFolder)];
-    });
-  }, [activeFolder]);
+    if (switchedFile) {
+      setFolderOrder((prev) => {
+        if (!prev.includes(activeFolder) || prev[0] === activeFolder) return prev;
+        return [activeFolder, ...prev.filter((dir) => dir !== activeFolder)];
+      });
+    }
+  }, [activeFolder, preview.path]);
 
   useEffect(() => {
     setFolderOrder((prev) => {
@@ -137,6 +154,20 @@ export function FilePreviewDialog({
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) setShowFindFile(true);
+      } else if (!event.shiftKey && event.code === 'KeyJ') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) requestClose();
+      } else if (!event.shiftKey && event.code === 'KeyB') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) {
+          setSidebarHidden((prev) => {
+            const next = !prev;
+            try { window.localStorage.setItem('shelldeck:previewSidebarHidden', String(next)); } catch {}
+            return next;
+          });
+        }
       }
     }
     window.addEventListener('keydown', onSearchShortcut, true);
@@ -144,7 +175,7 @@ export function FilePreviewDialog({
   }, []);
 
   function openSearch() {
-    const selectedText = window.getSelection()?.toString().trim() ?? '';
+    const selectedText = (getSelectionRef.current?.() || window.getSelection()?.toString() || '').trim();
     definitionRequest.current?.abort();
     setNavigationStatus('');
     setDefinitions(undefined);
@@ -182,11 +213,21 @@ export function FilePreviewDialog({
     onSelect(file);
   }
 
+  function requestClose() {
+    if (dirtyRef.current) {
+      setPendingSwitch({ type: 'close' });
+      return;
+    }
+    onClose();
+  }
+
   async function executePendingSwitch() {
     if (!pendingSwitch) return;
     const action = pendingSwitch;
     setPendingSwitch(null);
-    if (action.type === 'select') {
+    if (action.type === 'close') {
+      onClose();
+    } else if (action.type === 'select') {
       setLocation(undefined);
       onSelect(action.file);
     } else {
@@ -331,10 +372,11 @@ export function FilePreviewDialog({
           <X size={18} aria-hidden="true" />
         </button>
       </header>
-      <PreviewSplit explorer={(
+      <PreviewSplit hideExplorer={sidebarHidden} explorer={(
         <>
           {showSearch && <ContentSearch key={scope} scope={searchScope} definitions={definitions}
             initialQuery={searchSeed.query} searchTrigger={searchSeed.trigger}
+            onClose={() => { setShowSearch(false); setDefinitions(undefined); }}
             onOpen={(match) => { void goTo(match.path, match); }} />}
           <div hidden={showSearch} className={styles.explorerHeading}><FolderTree size={15} aria-hidden="true" /> Files</div>
           <div ref={explorerSlot} className={styles.explorerBody} hidden={showSearch}>
@@ -452,6 +494,7 @@ export function FilePreviewDialog({
                           token={token}
                           sshId={sshId ?? null}
                           initialPath={folderPath || undefined}
+                          activeFilePath={preview.path}
                           mode="tree"
                           onPathChange={setFallbackFolder}
                           onSelectFile={(path, sudo) => onBrowseFile(path, sudo)}
@@ -468,9 +511,15 @@ export function FilePreviewDialog({
         <div className={styles.content}>
           {navigationStatus && <div role="status" className={styles.navigationStatus}>{navigationStatus}</div>}
           <FilePreview preview={preview} token={token} sshId={sshId} location={location}
+            editorLineHeight={editorLineHeight}
+            editorLetterSpacing={editorLetterSpacing}
+            formatOnSave={formatOnSave}
             onDirtyChange={(dirty, save) => {
               dirtyRef.current = dirty;
               saveActiveRef.current = save;
+            }}
+            onSelectionGetterChange={(getter) => {
+              getSelectionRef.current = getter;
             }}
             onDefinition={goToDefinition} onUpdated={onUpdated} />
         </div>
@@ -480,7 +529,7 @@ export function FilePreviewDialog({
           token={token}
           sshId={sshId ?? null}
           root={scope}
-          showHidden={false}
+          showHidden={true}
           onOpen={(path) => {
             setShowFindFile(false);
             void goTo(path);
@@ -522,7 +571,7 @@ export function FilePreviewDialog({
               Unsaved changes
             </div>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-              Save changes to <strong>{preview.name}</strong> before switching files?
+              Save changes to <strong>{preview.name}</strong> before {pendingSwitch.type === 'close' ? 'closing' : 'switching files'}?
             </div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
               <button

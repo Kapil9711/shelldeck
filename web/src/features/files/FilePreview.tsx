@@ -73,6 +73,10 @@ interface FilePreviewProps {
   onDefinition?: (word: string, relativePath?: string) => void;
   onOpenFile?: (path: string) => void;
   onDirtyChange?: (dirty: boolean, save: () => Promise<boolean>) => void;
+  onSelectionGetterChange?: (getSelection: (() => string) | null) => void;
+  editorLineHeight?: number;
+  editorLetterSpacing?: number;
+  formatOnSave?: boolean;
 }
 
 function resolveRelativePath(baseFilePath: string, specifier: string): string {
@@ -155,7 +159,12 @@ function renderMarkdownHtml(md: string): string {
     .replace(/\n/g, '<br/>');
 }
 
-export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, onOpenFile, onDirtyChange, location }: FilePreviewProps) {
+const savedScrollPositions = new Map<string, { top: number; left: number }>();
+
+export function FilePreview({
+  preview, token, sshId, onUpdated, onDefinition, onOpenFile, onDirtyChange, onSelectionGetterChange, location,
+  editorLineHeight = 22, editorLetterSpacing = 0.4, formatOnSave = true,
+}: FilePreviewProps) {
   const [rawMode, setRawMode] = useState(false);
   const [draftFile, setDraftFile] = useState(() => ({
     path: preview?.path, source: preview?.content, value: preview?.content ?? '',
@@ -218,10 +227,29 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
     if (!preview || !token) return false;
     setSaving(true);
     try {
+      let contentToSave = draft;
+      if (formatOnSave) {
+        try {
+          const action = editorRef.current?.getAction('editor.action.formatDocument');
+          if (action) {
+            await action.run();
+            const formatted = editorRef.current?.getValue();
+            if (typeof formatted === 'string') contentToSave = formatted;
+          }
+        } catch {}
+        if (preview.ext?.toLowerCase() === '.json') {
+          try {
+            contentToSave = JSON.stringify(JSON.parse(contentToSave), null, 2);
+          } catch {}
+        }
+        if (contentToSave !== draft) {
+          setDraftFile({ path: preview.path, source: preview.content, value: contentToSave });
+        }
+      }
       const res = await fetch(`/api/files/write?token=${encodeURIComponent(token)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: preview.path, content: draft, sshId: sshId || undefined }),
+        body: JSON.stringify({ path: preview.path, content: contentToSave, sshId: sshId || undefined }),
       });
       if (res.ok) {
         const updated = await res.json();
@@ -242,6 +270,47 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
   useEffect(() => {
     onDirtyChange?.(isDirty, () => saveRef.current());
   }, [isDirty, preview?.path, onDirtyChange]);
+
+  useEffect(() => {
+    if (!onSelectionGetterChange) return;
+    onSelectionGetterChange(() => {
+      const editor = editorRef.current;
+      if (editor) {
+        const selection = editor.getSelection();
+        const model = editor.getModel();
+        if (selection && !selection.isEmpty() && model) {
+          return model.getValueInRange(selection).trim();
+        }
+      }
+      return window.getSelection()?.toString().trim() ?? '';
+    });
+    return () => onSelectionGetterChange(null);
+  }, [onSelectionGetterChange]);
+
+  useEffect(() => {
+    if (!preview || preview.kind !== 'text' || !token || isDirty || saving) return;
+    let cancelled = false;
+    const refreshFromDisk = async () => {
+      try {
+        const params = new URLSearchParams({ token, path: preview.path });
+        if (sshId) params.set('sshId', sshId);
+        const res = await fetch(`/api/files/preview?${params.toString()}`);
+        if (!res.ok || cancelled) return;
+        const latest: PreviewData = await res.json();
+        if (!cancelled && latest?.kind === 'text' && latest.content !== preview.content) {
+          onUpdated?.(latest);
+        }
+      } catch {}
+    };
+    void refreshFromDisk();
+    const timer = window.setInterval(refreshFromDisk, 3000);
+    window.addEventListener('focus', refreshFromDisk);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshFromDisk);
+    };
+  }, [preview, token, sshId, isDirty, saving, onUpdated]);
 
   const markdownHtml = useMemo(() => {
     if (!isMarkdown || !preview?.content) return '';
@@ -413,8 +482,31 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
             onMount={(editor) => {
               editorRef.current = editor;
               editor.onDidDispose(() => { editorRef.current = null; });
-              editor.onDidChangeModel(() => requestAnimationFrame(revealLocation));
-              requestAnimationFrame(revealLocation);
+              let allowScrollSave = false;
+              editor.onDidScrollChange((e) => {
+                if (!allowScrollSave) return;
+                const uri = editor.getModel()?.uri.path;
+                if (uri) savedScrollPositions.set(uri, { top: e.scrollTop, left: e.scrollLeft });
+              });
+              const restoreScroll = () => {
+                const filePath = editor.getModel()?.uri.path;
+                const saved = filePath ? savedScrollPositions.get(filePath) : undefined;
+                if (!editorContext.current.location && saved) {
+                  editor.setScrollPosition({ scrollTop: saved.top, scrollLeft: saved.left });
+                }
+                allowScrollSave = true;
+              };
+              editor.onDidChangeModel(() => {
+                allowScrollSave = false;
+                requestAnimationFrame(() => {
+                  revealLocation();
+                  restoreScroll();
+                });
+              });
+              requestAnimationFrame(() => {
+                revealLocation();
+                restoreScroll();
+              });
               editor.onMouseDown((event) => {
                 const { preview: file, onDefinition: goToDefinition, onOpenFile: openFile } = editorContext.current;
                 const position = event.target.position;
@@ -439,6 +531,8 @@ export function FilePreview({ preview, token, sshId, onUpdated, onDefinition, on
             options={{
               minimap: { enabled: false },
               fontSize: 13,
+              lineHeight: editorLineHeight,
+              letterSpacing: editorLetterSpacing,
               tabSize: 2,
               wordWrap: 'on',
               automaticLayout: true,

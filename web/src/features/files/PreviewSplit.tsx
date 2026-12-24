@@ -30,7 +30,13 @@ function saveSplitSizes(next: { width?: number; height?: number }) {
 }
 
 /** Gives the preview explorer an independently resizable width or stacked height. */
-export function PreviewSplit({ explorer, children }: { explorer: ReactNode; children: ReactNode }) {
+export function PreviewSplit({
+  explorer, hideExplorer = false, children,
+}: {
+  explorer: ReactNode;
+  hideExplorer?: boolean;
+  children: ReactNode;
+}) {
   const splitRef = useRef<HTMLDivElement>(null);
   const explorerRef = useRef<HTMLElement>(null);
   const drag = useRef<{ pointerId: number; start: number; size: number } | null>(null);
@@ -95,6 +101,14 @@ export function PreviewSplit({ explorer, children }: { explorer: ReactNode; chil
     '--preview-explorer-width': sizes.width === undefined ? undefined : `${sizes.width}px`,
     '--preview-explorer-height': sizes.height === undefined ? undefined : `${sizes.height}px`,
   } as CSSProperties;
+
+  if (hideExplorer) {
+    return (
+      <div className={styles.split} style={{ gridTemplateColumns: 'minmax(0, 1fr)' }}>
+        <div className={styles.editor}>{children}</div>
+      </div>
+    );
+  }
 
   return (
     <div ref={splitRef} className={styles.split} style={style}>

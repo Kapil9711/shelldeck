@@ -52,6 +52,7 @@ interface FileExplorerProps {
   token: string;
   sshId: string | null;
   initialPath?: string;
+  activeFilePath?: string;
   mode?: 'browser' | 'tree';
   active?: boolean;
   findRequested?: boolean;
@@ -66,6 +67,7 @@ export function FileExplorer({
   token,
   sshId,
   initialPath,
+  activeFilePath,
   mode = 'browser',
   active = true,
   findRequested,
@@ -88,6 +90,9 @@ export function FileExplorer({
   const [sudoPrompt, setSudoPrompt] = useState<{ password: string; error: string; retry: () => Promise<void> } | null>(null);
   const navigationRequest = useRef<AbortController | null>(null);
   const refreshRequest = useRef<AbortController | null>(null);
+  const activeFileElRef = useRef<HTMLButtonElement | null>(null);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   const refreshPaused = Boolean(creating || renameEntry || sudoPrompt);
   const dismissMenu = useCallback(() => setMenu(null), []);
 
@@ -177,6 +182,45 @@ export function FileExplorer({
     onFindHandled?.();
   }, [findRequested, currentPath, token, onFindHandled]);
 
+  useEffect(() => {
+    if (mode !== 'tree' || !token || !currentPath || !activeFilePath) return;
+    const prefix = currentPath.endsWith('/') ? currentPath : `${currentPath}/`;
+    if (!activeFilePath.startsWith(prefix)) return;
+    const relative = activeFilePath.slice(prefix.length);
+    const parts = relative.split('/').filter(Boolean);
+    const ancestors: string[] = [];
+    let cursor = currentPath.replace(/\/+$/, '');
+    for (let i = 0; i < parts.length - 1; i++) {
+      cursor = `${cursor}/${parts[i]}`;
+      ancestors.push(cursor);
+    }
+    const missing = ancestors.filter((dir) => !expandedRef.current[dir]);
+    if (!missing.length) {
+      activeFileElRef.current?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    const request = new AbortController();
+    (async () => {
+      const loaded: Record<string, FileEntry[]> = {};
+      await Promise.all(missing.map(async (dir) => {
+        try {
+          const { response, data } = await requestDirectory(token, sshId, dir, useSudo, request.signal);
+          if (response.ok && Array.isArray(data.entries)) {
+            loaded[dir] = data.entries;
+          }
+        } catch {
+          // Ignore aborted or unreadable ancestor folders.
+        }
+      }));
+      if (request.signal.aborted || !Object.keys(loaded).length) return;
+      setExpanded((prev) => ({ ...prev, ...loaded }));
+      window.requestAnimationFrame(() => {
+        activeFileElRef.current?.scrollIntoView({ block: 'nearest' });
+      });
+    })();
+    return () => request.abort();
+  }, [mode, token, sshId, currentPath, activeFilePath, useSudo]);
+
   function visibleEntries(list: FileEntry[]) {
     return list.filter((entry) => showHidden || !entry.name.startsWith('.')).sort((a, b) => {
       const byName = a.name.localeCompare(b.name, undefined, { numeric: true });
@@ -251,21 +295,25 @@ export function FileExplorer({
     visibleEntries(list)
       .map((entry) => {
         const isOpen = Boolean(expanded[entry.path]);
+        const isActiveFile = !entry.isDirectory && activeFilePath === entry.path;
         const isDimmed = DIMMED_NAMES.has(entry.name);
         return (
           <div key={entry.path}>
             <button
+              ref={isActiveFile ? activeFileElRef : undefined}
               draggable
               onDragStart={(e) => {
                 e.dataTransfer.setData('text/plain', entry.path);
               }}
               onClick={() => (entry.isDirectory ? toggleTreeFolder(entry.path) : void openFile(entry.path))}
               onContextMenu={(event) => openActions(event, entry)}
+              aria-current={isActiveFile ? 'true' : undefined}
               style={{
                 width: '100%',
-                background: 'transparent',
+                background: isActiveFile ? 'var(--bg-hover)' : 'transparent',
                 border: 'none',
-                color: 'var(--text-primary)',
+                color: isActiveFile ? 'var(--accent-blue)' : 'var(--text-primary)',
+                fontWeight: isActiveFile ? 600 : 400,
                 opacity: isDimmed ? 0.48 : 1,
                 padding: '4px 8px',
                 borderRadius: 5,
@@ -277,7 +325,7 @@ export function FileExplorer({
                 textAlign: 'left',
               }}
               onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = isActiveFile ? 'var(--bg-hover)' : 'transparent')}
             >
               {entry.isDirectory ? (
                 isOpen ? <ChevronDown size={12} color="var(--text-muted)" /> : <ChevronRight size={12} color="var(--text-muted)" />

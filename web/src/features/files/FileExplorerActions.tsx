@@ -49,7 +49,9 @@ function FileDialog({ title, children, onClose, quickOpen = false }: {
 
 function SearchResultLabel({ file, root, query }: { file: SearchFile; root: string; query: string }) {
   const relative = relativeFilePath(file.path, root);
-  const folder = relative.slice(0, relative.length - file.name.length).replace(/[\\/]$/, '');
+  const subFolder = relative.slice(0, relative.length - file.name.length).replace(/[\\/]$/, '');
+  const rootName = root.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+  const folder = rootName ? (subFolder ? `${rootName}/${subFolder}` : rootName) : subFolder;
   const term = query.trim();
   const start = file.name.toLowerCase().indexOf(term.toLowerCase());
   const end = start + term.length;
