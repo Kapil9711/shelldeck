@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, BookOpen, Columns2, Cpu, FileCode2, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Sparkles, Terminal, Wifi } from 'lucide-react';
+import { Activity, BookOpen, Columns2, Cpu, FileCode2, FileDown, FolderOpen, FolderTree, GitBranch, Globe, Play, Rows2, Smartphone, Sparkles, Terminal, Wifi } from 'lucide-react';
 import { TopBar, WorkspaceTab } from '@/shared/TopBar';
 import { BlockFrame } from '@/shared/BlockFrame';
 import { GeminiShortcut } from '@/shared/GeminiShortcut';
@@ -22,6 +22,8 @@ import { RulesPanel } from '@/features/context/RulesPanel';
 import { BrowserPanel } from '@/features/browser/BrowserPanel';
 import { ScriptsPanel } from '@/features/scripts/ScriptsPanel';
 import { DockerModal } from '@/features/docker/DockerModal';
+import { EmulatorModal } from '@/features/emulator/EmulatorModal';
+import { EmulatorPane } from '@/features/emulator/EmulatorPane';
 import { CommandPalette } from '@/shared/CommandPalette';
 import { WorkspaceModal } from '@/shared/WorkspaceModal';
 import { AppearancePrefs, DEFAULT_PREFS, SettingsModal } from '@/shared/SettingsModal';
@@ -31,7 +33,7 @@ const TerminalPane = dynamic(
   { ssr: false }
 );
 
-const DEFAULT_PANE_ORDER = ['scripts', 'terminal', 'files', 'git', 'context', 'rules', 'browser', 'processes', 'system'] as const;
+const DEFAULT_PANE_ORDER = ['scripts', 'terminal', 'files', 'git', 'context', 'rules', 'browser', 'emulator', 'processes', 'system'] as const;
 type WorkspacePane = (typeof DEFAULT_PANE_ORDER)[number];
 type ResizablePane = Exclude<WorkspacePane, 'terminal'>;
 
@@ -108,6 +110,7 @@ interface TabState extends WorkspaceTab {
   showRules: boolean;
   showBrowser: boolean;
   browserUrl?: string;
+  emulatorPane?: { serial: string; name: string } | null;
   showProcesses: boolean;
   showNetwork: boolean;
   scriptsTermId: string | null;
@@ -117,6 +120,7 @@ interface TabState extends WorkspaceTab {
   previewFolders?: string[];
   openPreviews?: PreviewData[];
   maximizedBlock: string | null;
+  minimizedTermIds?: string[];
 }
 
 export default function HomePage() {
@@ -146,6 +150,7 @@ export default function HomePage() {
   const [activeTabId, setActiveTabId] = useState('tab-1');
   const [showSshModal, setShowSshModal] = useState(false);
   const [showDockerModal, setShowDockerModal] = useState(false);
+  const [showEmulatorModal, setShowEmulatorModal] = useState(false);
   const [showPalette, setShowPalette] = useState(false);
   const [showWorkspaceModal, setShowWorkspaceModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -162,6 +167,7 @@ export default function HomePage() {
   const [contextWidth, setContextWidth] = useState(300);
   const [rulesWidth, setRulesWidth] = useState(320);
   const [browserWidth, setBrowserWidth] = useState(420);
+  const [emulatorWidth, setEmulatorWidth] = useState(340);
   const [processesWidth, setProcessesWidth] = useState(340);
   const [scriptsWidth, setScriptsWidth] = useState(280);
   const [systemWidth, setSystemWidth] = useState(240);
@@ -223,7 +229,7 @@ export default function HomePage() {
   const previewExplorer = visibleExplorers.find((pane) => pane.id === activeTab.previewExplorer?.id);
   const shortcutExplorer = visibleExplorers.find((pane) => pane.id === activeBlock) ?? visibleExplorers[0];
   const shortcutBlocked = Boolean(activeTab.preview || activeTab.showNetwork || activeTab.showProcesses ||
-    showPalette || showWorkspaceModal || showSshModal || showDockerModal || showSettingsModal);
+    showPalette || showWorkspaceModal || showSshModal || showDockerModal || showEmulatorModal || showSettingsModal);
 
   useEffect(() => {
     function handleFindShortcut(event: KeyboardEvent) {
@@ -469,6 +475,7 @@ export default function HomePage() {
       else if (target === 'context') setContextWidth(next);
       else if (target === 'rules') setRulesWidth(next);
       else if (target === 'browser') setBrowserWidth(next);
+      else if (target === 'emulator') setEmulatorWidth(next);
       else if (target === 'processes') setProcessesWidth(next);
       else if (target === 'scripts') setScriptsWidth(next);
       else if (target === 'system') setSystemWidth(next);
@@ -488,7 +495,7 @@ export default function HomePage() {
 
   const startResize = (target: ResizablePane, e: React.MouseEvent, sign: 1 | -1) => {
     e.preventDefault();
-    const widthMap = { files: filesWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, processes: processesWidth, scripts: scriptsWidth, system: systemWidth };
+    const widthMap = { files: filesWidth, git: gitWidth, context: contextWidth, rules: rulesWidth, browser: browserWidth, emulator: emulatorWidth, processes: processesWidth, scripts: scriptsWidth, system: systemWidth };
     draggingRef.current = {
       target,
       startX: e.clientX,
@@ -832,8 +839,16 @@ export default function HomePage() {
                   return paneOrder.map((paneType) => {
             if (paneType === 'terminal' && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'terminal')) {
               const totalLeaves = countTermLeaves(activeTab.termTree);
+              const minimizedSet = new Set(activeTab.minimizedTermIds || []);
+              const hasVisibleTerm = (node: TermNode): boolean =>
+                node.type === 'leaf'
+                  ? !minimizedSet.has(node.id)
+                  : hasVisibleTerm(node.children[0]) || hasVisibleTerm(node.children[1]);
+              const anyTermVisible = hasVisibleTerm(activeTab.termTree);
               const renderTermNode = (node: TermNode, path = ''): React.ReactNode => {
                 if (node.type === 'split') {
+                  const firstVisible = hasVisibleTerm(node.children[0]);
+                  const secondVisible = hasVisibleTerm(node.children[1]);
                   const isVertical = node.direction === 'vertical';
                   const ratio = typeof node.ratio === 'number' ? Math.max(0.15, Math.min(0.85, node.ratio)) : 0.5;
                   const startSplitDrag = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -874,11 +889,11 @@ export default function HomePage() {
                         minHeight: 80,
                         height: '100%',
                         width: '100%',
-                        display: 'flex',
+                        display: firstVisible || secondVisible ? 'flex' : 'none',
                         flexDirection: isVertical ? 'column' : 'row',
                       }}
                     >
-                      <div style={{ flex: ratio, minWidth: 100, minHeight: 80, display: 'flex', overflow: 'hidden' }}>
+                      <div style={{ flex: secondVisible ? ratio : 1, minWidth: 100, minHeight: 80, display: firstVisible ? 'flex' : 'none', overflow: 'hidden' }}>
                         {renderTermNode(node.children[0], path ? `${path}.0` : '0')}
                       </div>
                       <div
@@ -888,19 +903,21 @@ export default function HomePage() {
                           width: isVertical ? '100%' : 6,
                           height: isVertical ? 6 : '100%',
                           flexShrink: 0,
+                          display: firstVisible && secondVisible ? 'block' : 'none',
                           cursor: isVertical ? 'row-resize' : 'col-resize',
                           background: 'transparent',
                         }}
                       />
-                      <div style={{ flex: 1 - ratio, minWidth: 100, minHeight: 80, display: 'flex', overflow: 'hidden' }}>
+                      <div style={{ flex: firstVisible ? 1 - ratio : 1, minWidth: 100, minHeight: 80, display: secondVisible ? 'flex' : 'none', overflow: 'hidden' }}>
                         {renderTermNode(node.children[1], path ? `${path}.1` : '1')}
                       </div>
                     </div>
                   );
                 }
                 const termId = node.id;
+                const isMinimized = minimizedSet.has(termId);
                 return (
-                  <div key={termId} style={{ flex: 1, minWidth: 100, minHeight: 80, height: '100%' }}>
+                  <div key={termId} style={{ flex: 1, minWidth: 100, minHeight: 80, height: '100%', display: isMinimized ? 'none' : 'flex' }}>
                     <BlockFrame
                       title="Terminal"
                       badge={activeTab.sshSession ? activeTab.sshSession.label : (termCwds[termId]?.replace(/\/+$/, '').split('/').pop() || 'local')}
@@ -1026,6 +1043,12 @@ export default function HomePage() {
                         </div>
                       }
                       onFocus={() => setActiveBlock(termId)}
+                      onMinimize={() =>
+                        updateActiveTab({
+                          minimizedTermIds: Array.from(new Set([...(activeTab.minimizedTermIds || []), termId])),
+                          maximizedBlock: activeTab.maximizedBlock === 'terminal' ? null : activeTab.maximizedBlock,
+                        })
+                      }
                       onToggleMaximize={() =>
                         updateActiveTab({
                           maximizedBlock: activeTab.maximizedBlock === 'terminal' ? null : 'terminal',
@@ -1060,7 +1083,7 @@ export default function HomePage() {
                     flex: 1,
                     minWidth: 100,
                     height: '100%',
-                    display: 'flex',
+                    display: anyTermVisible ? 'flex' : 'none',
                   }}
                 >
                   {renderTermNode(activeTab.termTree)}
@@ -1125,7 +1148,8 @@ export default function HomePage() {
                             active={isCurrentTab}
                             sshId={activeTab.sshSession?.id || null}
                             initialPath={pane.initialPath}
-                            mode={pane.initialPath ? 'tree' : 'browser'}
+                            activeFilePath={isCurrentTab && previewExplorer?.id === pane.id ? activeTab.preview?.path : undefined}
+                            mode={(isCurrentTab && previewExplorer?.id === pane.id) || pane.initialPath ? 'tree' : 'browser'}
                             findRequested={findExplorer === pane.id && !shortcutBlocked}
                             onFindHandled={() => setFindExplorer(null)}
                             onFocus={() => setActiveBlock(pane.id)}
@@ -1393,6 +1417,68 @@ export default function HomePage() {
               );
             }
 
+            if (paneType === 'emulator' && activeTab.emulatorPane && (!activeTab.maximizedBlock || activeTab.maximizedBlock === 'emulator')) {
+              const isMax = activeTab.maximizedBlock === 'emulator';
+              const isLeft = paneOrder.indexOf('emulator') < paneOrder.indexOf('terminal');
+              return (
+                <div
+                  key="emulator-group"
+                  style={{
+                    display: 'flex',
+                    height: '100%',
+                    flexShrink: isMax ? 1 : 0,
+                    flex: isMax ? 1 : undefined,
+                    width: isMax ? '100%' : undefined,
+                  }}
+                >
+                  {!isMax && !isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('emulator', e, -1)} />
+                  )}
+                  <div
+                    style={{
+                      width: isMax ? '100%' : emulatorWidth,
+                      flex: isMax ? 1 : undefined,
+                      flexShrink: isMax ? 1 : 0,
+                      height: '100%',
+                    }}
+                  >
+                    <BlockFrame
+                      title={activeTab.emulatorPane.name || activeTab.emulatorPane.serial}
+                      icon={<Smartphone size={13} color="var(--accent)" />}
+                      active={activeBlock === 'emulator'}
+                      maximized={isMax}
+                      draggableHeader
+                      onHeaderDragStart={() => {
+                        dragPaneRef.current = 'emulator';
+                      }}
+                      onHeaderDrop={() => movePane('emulator')}
+                      onFocus={() => setActiveBlock('emulator')}
+                      onToggleMaximize={() =>
+                        updateActiveTab({
+                          maximizedBlock: isMax ? null : 'emulator',
+                        })
+                      }
+                      onClose={() =>
+                        updateActiveTab({
+                          emulatorPane: null,
+                          maximizedBlock: isMax ? null : activeTab.maximizedBlock,
+                        })
+                      }
+                    >
+                      <EmulatorPane
+                        token={token}
+                        serial={activeTab.emulatorPane.serial}
+                        name={activeTab.emulatorPane.name}
+                      />
+                    </BlockFrame>
+                  </div>
+                  {!isMax && isLeft && (
+                    <div style={resizerStyle} onMouseDown={(e) => startResize('emulator', e, 1)} />
+                  )}
+                </div>
+              );
+            }
+
             if (paneType === 'processes') {
               return null;
             }
@@ -1519,6 +1605,7 @@ export default function HomePage() {
           onToggleSystem={() => updateActiveTab({ showSystem: !activeTab.showSystem })}
           onOpenSsh={() => setShowSshModal(true)}
           onOpenDocker={() => setShowDockerModal(true)}
+          onOpenEmulators={() => setShowEmulatorModal(true)}
           onOpenSettings={() => setShowSettingsModal(true)}
           onAddTerminal={() => {
             updateActiveTab({ maximizedBlock: null });
@@ -1543,6 +1630,17 @@ export default function HomePage() {
         onAttach={(container) => {
           updateActiveTab({ sshSession: null, preview: null });
           setDockerSession(container);
+        }}
+      />
+
+      <EmulatorModal
+        open={showEmulatorModal}
+        token={token}
+        onClose={() => setShowEmulatorModal(false)}
+        onOpenInTab={(emulatorPane) => {
+          setPaneOrder((order) => (order.includes('emulator') ? order : [...order, 'emulator']));
+          updateActiveTab({ emulatorPane });
+          setActiveBlock('emulator');
         }}
       />
 
@@ -1611,6 +1709,45 @@ export default function HomePage() {
             </button>
           ))}
         </div>
+        {(activeTab.minimizedTermIds || []).length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', maxWidth: '50%' }}>
+            {(activeTab.minimizedTermIds || []).map((termId) => {
+              const label = activeTab.sshSession
+                ? activeTab.sshSession.label
+                : termCwds[termId]?.replace(/\/+$/, '').split('/').pop() || 'local';
+              return (
+                <button
+                  key={termId}
+                  onClick={() => {
+                    updateActiveTab({
+                      minimizedTermIds: (activeTab.minimizedTermIds || []).filter((id) => id !== termId),
+                    });
+                    setActiveBlock(termId);
+                  }}
+                  title={`Restore terminal: ${label}`}
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    border: '1px solid var(--border)',
+                    color: 'var(--text-primary)',
+                    fontSize: 10.5,
+                    cursor: 'pointer',
+                    padding: '1px 7px',
+                    borderRadius: 4,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    whiteSpace: 'nowrap',
+                  }}
+                  onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--bg-hover)')}
+                  onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--bg-elevated)')}
+                >
+                  <Terminal size={10} color="var(--accent)" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <span>ShellDeck</span>
         <button
           onClick={() => setShowWorkspaceModal(true)}

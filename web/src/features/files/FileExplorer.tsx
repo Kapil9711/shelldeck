@@ -95,7 +95,9 @@ export function FileExplorer({
   const [expanded, setExpanded] = useState<Record<string, FileEntry[]>>({});
   const [error, setError] = useState<string>('');
   const [creating, setCreating] = useState<{ isDirectory: boolean; name: string } | null>(null);
-  const { sort, setSort, showHidden, toggleHidden } = useExplorerPreferences();
+  const [sort, setSort] = useState<string>('name');
+  const { showHidden, toggleHidden } = useExplorerPreferences();
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [renameEntry, setRenameEntry] = useState<FileEntry | null>(null);
   const [folderMenu, setFolderMenu] = useState<{ x: number; y: number } | null>(null);
@@ -364,6 +366,35 @@ export function FileExplorer({
     }
   };
 
+  const pasteFromClipboardOrMemory = async (targetDir: string) => {
+    if (sshId || !targetDir) return;
+    try {
+      const clipRes = await fetch(`/api/files/clipboard?token=${encodeURIComponent(token)}`);
+      const clipData = await clipRes.json().catch(() => null);
+      const paths: string[] = Array.isArray(clipData?.paths) ? clipData.paths : [];
+      if (paths.length) {
+        for (const sourcePath of paths) {
+          const res = await fetch(`/api/files/copy?token=${encodeURIComponent(token)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourcePath, targetDir }),
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => null);
+            throw new Error(data?.error || 'Could not paste item.');
+          }
+        }
+        notifyFilesChanged();
+        return;
+      }
+      if (copiedFileEntry) {
+        await pasteInto(targetDir);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not paste item.');
+    }
+  };
+
   const confirmMove = async () => {
     if (!pendingMove || sshId) return;
     setMoving(true);
@@ -471,10 +502,22 @@ export function FileExplorer({
 
   return (
     <div
+      tabIndex={-1}
       onFocus={onFocus}
+      onKeyDown={(event) => {
+        if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'v') return;
+        const target = event.target as HTMLElement | null;
+        if (target && (target.isContentEditable || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+          return;
+        }
+        if (sshId || !currentPath || refreshPaused) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void pasteFromClipboardOrMemory(currentPath);
+      }}
       onContextMenu={(event) => {
         event.preventDefault();
-        if (!sshId && event.target === event.currentTarget) {
+        if (!sshId && (event.target === event.currentTarget || event.target === listRef.current)) {
           dismissMenu();
           setFolderMenu({ x: event.clientX, y: event.clientY });
         }
@@ -713,7 +756,7 @@ export function FileExplorer({
         <div style={{ padding: 10, fontSize: 12, color: 'var(--danger)' }}>{error}</div>
       )}
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 6 }}>
+      <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: 6 }}>
         {mode === 'tree'
           ? renderTreeEntries(entries)
           : visibleEntries(entries)

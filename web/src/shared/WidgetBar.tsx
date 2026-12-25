@@ -1,6 +1,6 @@
 'use client';
 
-import { Activity, BookOpen, Box, Cpu, FolderTree, Globe, KeyRound, Settings, Sparkles, Terminal, Wifi } from 'lucide-react';
+import { Activity, BookOpen, Box, Cpu, FolderTree, Globe, KeyRound, Settings, Smartphone, Sparkles, Terminal, Wifi } from 'lucide-react';
 
 interface WidgetBarProps {
   showFiles: boolean;
@@ -19,6 +19,7 @@ interface WidgetBarProps {
   onToggleSystem: () => void;
   onOpenSsh: () => void;
   onOpenDocker: () => void;
+  onOpenEmulators: () => void;
   onOpenSettings: () => void;
   onAddTerminal: () => void;
 }
@@ -40,6 +41,7 @@ export function WidgetBar({
   onToggleSystem,
   onOpenSsh,
   onOpenDocker,
+  onOpenEmulators,
   onOpenSettings,
   onAddTerminal,
 }: WidgetBarProps) {
@@ -95,6 +97,9 @@ export function WidgetBar({
       </button>
       <button onClick={onOpenDocker} title="Docker Quick-Attach" style={btnStyle(false)}>
         <Box size={17} />
+      </button>
+      <button onClick={onOpenEmulators} title="Android Emulators" style={btnStyle(false)}>
+        <Smartphone size={17} />
       </button>
       <button onClick={onToggleSystem} title="Toggle System Monitor" style={btnStyle(showSystem)}>
         <Activity size={17} />

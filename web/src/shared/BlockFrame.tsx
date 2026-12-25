@@ -1,6 +1,6 @@
 'use client';
 
-import { Maximize2, Minimize2, X } from 'lucide-react';
+import { Maximize2, Minimize2, Minus, X } from 'lucide-react';
 import { ReactNode } from 'react';
 
 interface BlockFrameProps {
@@ -11,6 +11,7 @@ interface BlockFrameProps {
   maximized?: boolean;
   headerActions?: ReactNode;
   onFocus?: () => void;
+  onMinimize?: () => void;
   onToggleMaximize?: () => void;
   onClose?: () => void;
   draggableHeader?: boolean;
@@ -27,6 +28,7 @@ export function BlockFrame({
   maximized = false,
   headerActions,
   onFocus,
+  onMinimize,
   onToggleMaximize,
   onClose,
   draggableHeader = false,
@@ -101,6 +103,23 @@ export function BlockFrame({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
           {headerActions}
+          {onMinimize && (
+            <button
+              onClick={onMinimize}
+              title="Minimize"
+              aria-label="Minimize"
+              style={{
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--text-muted)',
+                cursor: 'pointer',
+                padding: 3,
+                display: 'flex',
+              }}
+            >
+              <Minus size={12} />
+            </button>
+          )}
           {onToggleMaximize && (
             <button
               onClick={onToggleMaximize}

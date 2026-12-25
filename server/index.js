@@ -32,6 +32,15 @@ const { readGlobalRules, writeGlobalRules } = require('./features/context/rulesS
 const { createLanInventory } = require('./features/system/lanInventory');
 const { listLocalPorts } = require('./features/system/localPorts');
 const { createMongoWorkspace } = require('./features/system/mongoWorkspace');
+const {
+  listEmulators,
+  startEmulatorHeadless,
+  stopEmulator,
+  openScrcpy,
+  setDeviceState,
+  captureEmulatorScreen,
+  sendEmulatorInput,
+} = require('./features/emulator/emulatorService');
 
 /**
  * Starts the ShellDeck HTTP + WebSocket server.
@@ -533,6 +542,66 @@ async function startServer() {
         });
       res.json({ containers });
     });
+  });
+
+  app.get('/api/emulators', async (_req, res) => {
+    try {
+      res.json(await listEmulators());
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Failed to list emulators.' });
+    }
+  });
+
+  app.post('/api/emulators/start', (req, res) => {
+    try {
+      res.json(startEmulatorHeadless(req.body?.name));
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to start emulator.' });
+    }
+  });
+
+  app.post('/api/emulators/stop', async (req, res) => {
+    try {
+      res.json(await stopEmulator(req.body?.serial));
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to stop emulator.' });
+    }
+  });
+
+  app.post('/api/emulators/scrcpy', async (req, res) => {
+    try {
+      res.json(await openScrcpy(req.body?.serial, req.body?.alignLeft !== false));
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to launch scrcpy.' });
+    }
+  });
+
+  app.post('/api/emulators/device-state', async (req, res) => {
+    try {
+      res.json(await setDeviceState(req.body?.serial, req.body?.stateId));
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to switch device state.' });
+    }
+  });
+
+  app.get('/api/emulators/screen', async (req, res) => {
+    const serial = String(req.query.serial || '');
+    try {
+      const png = await captureEmulatorScreen(serial);
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(png);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to capture emulator screen.' });
+    }
+  });
+
+  app.post('/api/emulators/input', async (req, res) => {
+    try {
+      res.json(await sendEmulatorInput(req.body?.serial, req.body?.action));
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to send input.' });
+    }
   });
 
   app.get('/api/ports', async (req, res) => {
