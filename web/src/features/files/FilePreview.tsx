@@ -464,9 +464,11 @@ export function FilePreview({
                 allowNonTsExtensions: true,
                 esModuleInterop: true,
               };
+              // WHY: File preview runs without project tsconfig/types, so Monaco's built-in
+              // TS/JS worker produces false-positive diagnostics during edits (e.g. commenting code).
               const diagnosticsOptions = {
                 noSemanticValidation: true,
-                noSyntaxValidation: false,
+                noSyntaxValidation: true,
               };
               for (const defaults of [
                 monaco.languages.typescript.typescriptDefaults,
